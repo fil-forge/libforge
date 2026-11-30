@@ -3,7 +3,6 @@ package bucket
 import (
 	"github.com/fil-forge/libforge/commands"
 	"github.com/fil-forge/libforge/commands/s3"
-	"github.com/fil-forge/ucantone/did"
 )
 
 // CreateArguments are the arguments to `/s3/bucket/create`.
@@ -87,29 +86,6 @@ type StringSet map[string]commands.Unit
 // single member [Wildcard] for every principal of the tenant. Its JSON
 // encoding is the string "*" or {"AWS": [user ARNs]} (see policy_json.go).
 type Principal StringSet
-
-// InfoArguments are the arguments to `/s3/bucket/info`.
-type InfoArguments struct {
-	// Name is the global bucket name to look up.
-	Name string `cborgen:"name" dagjsongen:"name"`
-	// AccessKey is the access key DID the returned delegation chain should
-	// terminate at.
-	AccessKey did.DID `cborgen:"accessKey" dagjsongen:"accessKey"`
-}
-
-// InfoOK is the successful result of `/s3/bucket/info`. Its Permissions and
-// Delegations fields are slice-valued maps wrapped in struct types
-// ([s3.PermissionSet] etc.) with their own codecs, so this struct is generated
-// normally (the generators delegate to a struct field's codec).
-type InfoOK struct {
-	// ID is the DID of the bucket.
-	ID did.DID `cborgen:"id" dagjsongen:"id"`
-	// Permissions maps the access key DID to its assigned S3 permissions.
-	Permissions s3.PermissionSet `cborgen:"permissions" dagjsongen:"permissions"`
-	// Delegations maps the CID of a delegation whose audience is the access key
-	// to its proof chain from the bucket.
-	Delegations s3.ProofSet `cborgen:"delegations" dagjsongen:"delegations"`
-}
 
 // ListOK is the successful result of `/s3/bucket/list`.
 type ListOK struct {
