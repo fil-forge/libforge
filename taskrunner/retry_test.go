@@ -1,6 +1,7 @@
 package taskrunner
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ func TestRetryPolicyJitteredBounds(t *testing.T) {
 		{"full jitter, lowest draw", 1, 0, 0},
 		{"jitter below 0 counts as 0", -1, 0, d},
 		{"jitter above 1 counts as 1", 2, 0.5, 4 * time.Second},
+		{"NaN jitter counts as 0", math.NaN(), 0.5, d},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

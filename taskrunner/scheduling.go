@@ -52,7 +52,8 @@ type RetryPolicy struct {
 	// Jitter is the share of each delay drawn at random, from 0 to 1: a
 	// delay d becomes a random time between (1-Jitter)·d and d, so tasks
 	// that failed together do not all run again together. Zero keeps every
-	// delay exact; values outside 0 to 1 count as the nearest bound.
+	// delay exact; values outside 0 to 1 count as the nearest bound, and
+	// NaN counts as 0.
 	Jitter float64
 	// HoldsSubject keeps the due tasks behind a task waiting to retry
 	// waiting too, so the subject's order holds across a failure: an add
@@ -82,7 +83,12 @@ func (p RetryPolicy) backoff(failures int) time.Duration {
 // jittered takes the policy's Jitter share off d at random: r, in [0, 1),
 // is the draw, and keeps that fraction of the share.
 func (p RetryPolicy) jittered(d time.Duration, r float64) time.Duration {
-	j := min(max(p.Jitter, 0), 1)
+	// The negated test also catches NaN, which min and max pass through
+	// and which would turn every delay into 0 or a negative duration.
+	if !(p.Jitter > 0) {
+		return d
+	}
+	j := min(p.Jitter, 1)
 	return time.Duration(float64(d) * (1 - j + j*r))
 }
 
