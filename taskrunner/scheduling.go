@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
@@ -48,6 +49,12 @@ type RetryPolicy struct {
 	Multiplier float64
 	// Attempts is the most times the task runs. Zero means no limit.
 	Attempts int
+	// Jitter is the share of each delay drawn at random, from 0 to 1: a
+	// delay d becomes a random time between (1-Jitter)·d and d, so tasks
+	// that failed together do not all run again together. Zero keeps every
+	// delay exact; values outside 0 to 1 count as the nearest bound, and
+	// NaN counts as 0.
+	Jitter float64
 	// HoldsSubject keeps the due tasks behind a task waiting to retry
 	// waiting too, so the subject's order holds across a failure: an add
 	// that fails and retries still runs before a remove submitted after it.
@@ -59,12 +66,30 @@ type RetryPolicy struct {
 
 // delay is the wait after the given number of failed attempts.
 func (p RetryPolicy) delay(failures int) time.Duration {
+	return p.jittered(p.backoff(failures), rand.Float64())
+}
+
+// backoff is the delay after the given number of failed attempts, before
+// jitter.
+func (p RetryPolicy) backoff(failures int) time.Duration {
 	m := math.Max(p.Multiplier, 1)
 	d := float64(p.First) * math.Pow(m, float64(failures-1))
 	if p.Max > 0 && d > float64(p.Max) {
 		return p.Max
 	}
 	return time.Duration(d)
+}
+
+// jittered takes the policy's Jitter share off d at random: r, in [0, 1),
+// is the draw, and keeps that fraction of the share.
+func (p RetryPolicy) jittered(d time.Duration, r float64) time.Duration {
+	// The negated test also catches NaN, which min and max pass through
+	// and which would turn every delay into 0 or a negative duration.
+	if !(p.Jitter > 0) {
+		return d
+	}
+	j := min(p.Jitter, 1)
+	return time.Duration(float64(d) * (1 - j + j*r))
 }
 
 // HandleOption configures a registered action.
@@ -507,9 +532,9 @@ func (f *failures) record(ctx context.Context, tx pgx.Tx, h *hold, a *action, ta
 			}
 			sql = `UPDATE ` + h.q.tasks + ` SET attempts = attempts + 1, error = $2, started = NULL,
 				replaceable = false, args = coalesce($3, args),
-				` + col + ` = now() + $4 * interval '1 millisecond'
+				` + col + ` = now() + $4 * interval '1 microsecond'
 				WHERE id = $1 AND state = 'pending'`
-			params = append(params, p.delay(t.Attempt+1).Milliseconds())
+			params = append(params, p.delay(t.Attempt+1).Microseconds())
 			f.retried = append(f.retried, t)
 		}
 		tag, err := tx.Exec(ctx, sql, params...)
