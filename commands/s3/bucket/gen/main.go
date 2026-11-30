@@ -30,8 +30,6 @@ func main() {
 		bucket.PolicyArguments{},
 		bucket.PolicyOK{},
 		bucket.Statement{},
-		bucket.InfoArguments{},
-		bucket.InfoOK{},
 		bucket.ListOK{},
 		bucket.Bucket{},
 		bucket.Owner{},

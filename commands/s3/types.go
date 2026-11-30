@@ -7,7 +7,7 @@
 // (e.g. map[did.DID][]string). The cbor-gen / dag-json-gen code generators do
 // not support slice-valued maps, so these three types have hand-written codecs
 // (see codec.go). They are defined as structs wrapping a map so that structs
-// embedding them (AuthorizeOK, InfoOK) can still be generated as usual.
+// embedding them (AuthorizeOK) can still be generated as usual.
 package s3
 
 import (

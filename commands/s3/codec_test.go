@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/fil-forge/libforge/commands/s3"
-	"github.com/fil-forge/libforge/commands/s3/bucket"
 	"github.com/fil-forge/libforge/commands/s3/request"
 	"github.com/fil-forge/ucantone/did"
 	"github.com/ipfs/go-cid"
@@ -201,45 +200,5 @@ func TestAuthorizeOKEmptyValuesRoundTrip(t *testing.T) {
 	require.Nil(t, out.SourceBucket)
 	if len(out.Permissions.Entries) != 0 || len(out.Keys.Entries) != 0 || len(out.Delegations.Entries) != 0 {
 		t.Fatalf("expected empty maps, got %#v", out)
-	}
-}
-
-func TestInfoOKRoundTrip(t *testing.T) {
-	access := did.MustParse("did:key:z6MkjFRxLLGdBqQSLkZbVnuwUFiomK8eGBkPtim9ETvP7vec")
-	root := mustCid(t, "bafyreiabuvg5hkupzjfn2kqywbdp5xhsb25pmhviyfz77yxhspssvxsv5y")
-	inter := mustCid(t, "bafyreigngbemvzgbmelwddwoms2ak2g32vmhcpxg6dqlwvb6spiezoc4py")
-
-	in := &bucket.InfoOK{
-		ID: did.MustParse("did:key:z6MkmNBgCewjYfEDTdKLpHkbMWUogJk29CxmiVdLeW4Kz3UG"),
-		Permissions: s3.PermissionSet{Entries: map[did.DID][]string{
-			access: {"s3:GetObject", "s3:PutObject"},
-		}},
-		Delegations: s3.ProofSet{Entries: map[cid.Cid][]cid.Cid{
-			inter: {root, inter},
-		}},
-	}
-
-	var cb bytes.Buffer
-	if err := in.MarshalCBOR(&cb); err != nil {
-		t.Fatalf("MarshalCBOR: %v", err)
-	}
-	var outCBOR bucket.InfoOK
-	if err := outCBOR.UnmarshalCBOR(bytes.NewReader(cb.Bytes())); err != nil {
-		t.Fatalf("UnmarshalCBOR: %v", err)
-	}
-	if !reflect.DeepEqual(*in, outCBOR) {
-		t.Fatalf("CBOR round-trip mismatch:\n got %#v\nwant %#v", outCBOR, *in)
-	}
-
-	var jb bytes.Buffer
-	if err := in.MarshalDagJSON(&jb); err != nil {
-		t.Fatalf("MarshalDagJSON: %v", err)
-	}
-	var outJSON bucket.InfoOK
-	if err := outJSON.UnmarshalDagJSON(bytes.NewReader(jb.Bytes())); err != nil {
-		t.Fatalf("UnmarshalDagJSON: %v\njson: %s", err, jb.String())
-	}
-	if !reflect.DeepEqual(*in, outJSON) {
-		t.Fatalf("DAG-JSON round-trip mismatch:\n got %#v\nwant %#v", outJSON, *in)
 	}
 }
