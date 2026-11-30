@@ -322,6 +322,8 @@ func release(ctx context.Context, ex *taskrunner.Exec, task taskrunner.Task) ([]
 }
 ```
 
+Set `Jitter` to spread retries out: with `Jitter: 0.5` each delay is a random time between half and all of the computed one, so tasks that failed together, as when a downstream service restarts, do not all run again at the same moment. Without it every delay is exact.
+
 By default the due tasks behind a task waiting to retry run during its backoff. Set `HoldsSubject` when the order on the subject must survive a failure, such as a registration followed by its retraction; the subject then waits for the retry, sync tasks on it included.
 
 ```go
