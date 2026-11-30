@@ -532,9 +532,9 @@ func (f *failures) record(ctx context.Context, tx pgx.Tx, h *hold, a *action, ta
 			}
 			sql = `UPDATE ` + h.q.tasks + ` SET attempts = attempts + 1, error = $2, started = NULL,
 				replaceable = false, args = coalesce($3, args),
-				` + col + ` = now() + $4 * interval '1 millisecond'
+				` + col + ` = now() + $4 * interval '1 microsecond'
 				WHERE id = $1 AND state = 'pending'`
-			params = append(params, p.delay(t.Attempt+1).Milliseconds())
+			params = append(params, p.delay(t.Attempt+1).Microseconds())
 			f.retried = append(f.retried, t)
 		}
 		tag, err := tx.Exec(ctx, sql, params...)
