@@ -792,8 +792,8 @@ func (r *Runner) submit(ctx context.Context, db execer, s Spec) (TaskID, error) 
 // It returns once the task has an outcome: its result, the handler's error,
 // or ErrExpired. A commit that fails is retried, holding the lease, until it
 // succeeds or the task's Expires passes, so ErrExpired means nothing was
-// written. When s.Expires is nil it defaults to ctx's deadline, if ctx has
-// one.
+// written past the task's last checkpoint, if it took one. When s.Expires
+// is nil it defaults to ctx's deadline, if ctx has one.
 //
 // If ctx ends first, Run returns ctx's error and the task stays submitted,
 // for a worker to run later unless its Expires passes first. A lease take in
