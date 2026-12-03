@@ -1,0 +1,26 @@
+//go:build !codegen
+
+package stripe
+
+import (
+	"github.com/fil-forge/libforge/commands"
+	"github.com/fil-forge/ucantone/binding"
+	"github.com/fil-forge/ucantone/ucan/command"
+)
+
+type RemoveOK = commands.Unit
+
+// Remove (/stripe/remove) removes a complete stripe from a space.
+//
+// Served by the upload service (subject = the space). The service deletes the
+// stripe's record from the space and releases each piece's claim on its
+// storage node, unless something else in the space still refers to the same
+// bytes on that node.
+//
+// Idempotent: removing a stripe the space does not hold, or has already
+// removed, succeeds. A successful receipt is final: afterwards the space
+// holds no such stripe. The receipt carries no payload (Unit).
+//
+// A stripe that never completed has no record, so it cannot be removed with
+// this command. The service removes it when its allocations expire.
+var Remove = binding.Bind[*RemoveArguments, *RemoveOK](command.MustParse("/stripe/remove"))

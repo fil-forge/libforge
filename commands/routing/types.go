@@ -2,7 +2,7 @@
 // upload service. A routing policy is a did:key that owns a set of storage
 // node DIDs (its candidates). A space that references a policy has every
 // `/blob/add` routed to one of the policy's candidates, whoever invoked the
-// write.
+// write, and every `/stripe/add` placed across them by their failure domains.
 //
 // CandidateSet is a DID-keyed map. cbor-gen / dag-json-gen only generate
 // string-keyed maps, so it has a hand-written codec (see codec.go) and is
@@ -12,10 +12,15 @@ package routing
 
 import "github.com/fil-forge/ucantone/did"
 
-// Candidate holds the per-node properties of a routing policy candidate. It is
-// currently empty and reserved for properties that influence routing decisions
-// (e.g. weight).
-type Candidate struct{}
+// Candidate holds the per-node properties of a routing policy candidate.
+type Candidate struct {
+	// Path names the failure domains the node is in, widest first: region,
+	// site, enclosure, disk. The policy's manager sets it, so the upload
+	// service does not rely on a node's own account of where it is. A node in
+	// two policies may have a different path in each. Absent for a node whose
+	// place is not recorded.
+	Path []string `cborgen:"path,omitempty" dagjsongen:"path,omitempty"`
+}
 
 // CandidateSet maps a storage node DID to its [Candidate] properties. The map
 // is a set: encoding is unordered and dag-cbor sorts the keys. The DID is
@@ -35,6 +40,10 @@ type PutArguments struct {
 	// Candidates is the complete candidate set of the policy. It replaces any
 	// previously stored set and MUST contain at least one entry.
 	Candidates CandidateSet `cborgen:"candidates" dagjsongen:"candidates"`
+	// Level is the index into each candidate's Path of the failure domain
+	// that stripes are spread across: 2 for the enclosure, 1 for the site.
+	// Absent for a policy that stores no stripes.
+	Level *uint64 `cborgen:"level,omitempty" dagjsongen:"level,omitempty"`
 }
 
 // UseArguments are the arguments to the `/routing/use` command.
