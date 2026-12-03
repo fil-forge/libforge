@@ -2,9 +2,9 @@ package taskrunner
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
-	"encoding/binary"
 	"slices"
 	"time"
 
