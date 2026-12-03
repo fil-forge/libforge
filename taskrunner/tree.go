@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -54,6 +55,18 @@ type tree struct {
 	// It fails the commit, as the same write would with writes held, rather
 	// than reaching the handler.
 	deferred error
+	// spawns counts the tasks the tree has spawned or run as children, which
+	// numbers their IDs (nextID).
+	spawns int
+}
+
+// nextID returns the ID of the tree's next spawned task or sync child,
+// derived from the root's ID and the spawn's position, so a run of the same
+// tree again spawns the same IDs: a row a checkpoint committed is then kept
+// once rather than inserted twice (insertSpec).
+func (tr *tree) nextID() TaskID {
+	tr.spawns++
+	return uuid.NewSHA1(tr.roots[0].ID, []byte(strconv.Itoa(tr.spawns)))
 }
 
 // Exec is a handler's view of its tree: it records the handler's writes and
@@ -122,10 +135,7 @@ func (ex *Exec) Submit(ctx context.Context, s Spec) (TaskID, error) {
 	if slices.Contains(ex.path, actionKey{s.Queue, s.Action}) {
 		return TaskID{}, fmt.Errorf("%s.%s: %w", s.Queue, s.Action, ErrRecursion)
 	}
-	id, err := uuid.NewV7()
-	if err != nil {
-		return TaskID{}, err
-	}
+	id := ex.tr.nextID()
 	sql, args := insertSpec(q, id, s, false)
 	if err := ex.tr.add(ctx, write{sql: sql, args: args}); err != nil {
 		return TaskID{}, err
@@ -145,13 +155,112 @@ func (ex *Exec) SubmitAll(ctx context.Context, specs []Spec) ([]TaskID, error) {
 			return nil, fmt.Errorf("%s.%s: %w", s.Queue, s.Action, ErrRecursion)
 		}
 	}
-	return ex.tr.r.submitAll(specs, func(q *queue, sql string, args []any) error {
+	return ex.tr.r.submitAll(specs, ex.tr.nextID, func(q *queue, sql string, args []any) error {
 		if err := ex.tr.add(ctx, write{sql: sql, args: args}); err != nil {
 			return err
 		}
 		ex.tr.spawned[q] = true
 		return nil
 	})
+}
+
+// ErrCheckpointInChild refuses a checkpoint from a sync child, whose writes
+// commit with its parent's.
+var ErrCheckpointInChild = errors.New("task runner: a sync child cannot checkpoint")
+
+// checkpointError is a checkpoint's failure, which the runner treats as a
+// failed commit: the tree runs again from scratch.
+type checkpointError struct{ err error }
+
+func (e *checkpointError) Error() string { return "checkpoint: " + e.err.Error() }
+func (e *checkpointError) Unwrap() error { return e.err }
+
+// Checkpoint commits the task's writes and spawns so far in a transaction of
+// their own, keeping every lease the tree holds, and clears them, so the
+// handler can go on to an effect outside Postgres that must not be left
+// unrecorded: a network call whose outcome nothing would otherwise ever
+// clean up. The rows are then visible through DB, and the handler's later
+// writes commit with the task as usual. Only a root task may checkpoint; a
+// sync child's writes commit with its parent's.
+//
+// A handler returns a checkpoint's error as it is, or wrapped: the runner
+// then runs the tree again from scratch, as after a failed commit, and fails
+// the task after Options.CommitAttempts. A run of the same tree again lists
+// the writes before the checkpoint again, so they must be idempotent, as the
+// handler's effects already must be. Its spawns are: a task spawned again by
+// a run of the same tree gets the same ID, and its row is kept once.
+func (ex *Exec) Checkpoint(ctx context.Context) error {
+	if len(ex.path) > 1 {
+		return ErrCheckpointInChild
+	}
+	if err := ex.tr.checkpoint(ctx); err != nil {
+		return &checkpointError{err}
+	}
+	return nil
+}
+
+// checkpoint commits the write list so far, as commit does but for a tree
+// that carries on: the leases are extended, never released, and no root is
+// completed. The committed spawns are poked and the committed children's
+// waiters woken, since nothing later commits them.
+func (tr *tree) checkpoint(ctx context.Context) error {
+	if tr.deferred != nil {
+		return tr.deferred
+	}
+	tx, sent := tr.tx, tr.began
+	if tx == nil {
+		var err error
+		sent = time.Now()
+		if tx, err = tr.r.db.Begin(ctx); err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	}
+	if err := lockLease(ctx, tx, tr.rootHold, tr.r.opts.LeaseTTL); err != nil {
+		return err
+	}
+	for _, h := range tr.holds {
+		if err := lockLease(ctx, tx, h, tr.r.opts.LeaseTTL); errors.Is(err, errLeaseLost) {
+			return fmt.Errorf("lease on %s/%s lost before checkpoint", h.q.name, h.subject)
+		} else if err != nil {
+			return err
+		}
+	}
+	for _, w := range tr.writes {
+		tag, err := tx.Exec(ctx, w.sql, w.args...)
+		if err != nil {
+			return err
+		}
+		if w.conditional && tag.RowsAffected() == 0 {
+			return ErrConflict
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	tr.rootHold.extend(sent, tr.r.opts.LeaseTTL)
+	for _, h := range tr.holds {
+		h.extend(sent, tr.r.opts.LeaseTTL)
+	}
+	tr.writes = nil
+	tr.r.finished(tr.woken...)
+	tr.woken = nil
+	for q := range tr.spawned {
+		tr.r.pokeQueue(q)
+	}
+	clear(tr.spawned)
+	if tr.tx != nil {
+		// Under applyWritesImmediately the tree's transaction committed
+		// above; the rest of the tree runs in a new one.
+		tr.began = time.Now()
+		next, err := tr.r.db.Begin(ctx)
+		if err != nil {
+			tr.tx, tr.cur = nil, nil
+			return err
+		}
+		tr.tx, tr.cur = next, next
+	}
+	return nil
 }
 
 // Run runs a sync child inline, once its subject's lease is taken, and
@@ -196,10 +305,7 @@ func (ex *Exec) run(ctx context.Context, s Spec) ([]byte, error) {
 		return nil, errLeaseLost
 	}
 
-	id, err := uuid.NewV7()
-	if err != nil {
-		return nil, err
-	}
+	id := tr.nextID()
 	child := Task{ID: id, Queue: s.Queue, Subject: s.Subject, Action: s.Action, Created: time.Now(), Expires: s.Expires, Args: s.Args, Node: s.Node}
 	cex := &Exec{tr: tr, q: q, task: child, path: append(slices.Clone(ex.path), k)}
 
@@ -220,7 +326,8 @@ func (ex *Exec) run(ctx context.Context, s Spec) ([]byte, error) {
 	if err == nil {
 		err = tr.add(ctx, write{
 			sql: `INSERT INTO ` + q.tasks + ` (id, subject, action, expires, args, sync, node, state, result, finished)
-				VALUES ($1, $2, $3, $4, $5, true, $6, 'succeeded', $7, now())`,
+				VALUES ($1, $2, $3, $4, $5, true, $6, 'succeeded', $7, now())
+				ON CONFLICT (id) DO NOTHING`,
 			args: []any{id, s.Subject, s.Action, s.Expires, s.Args, s.Node, res},
 		})
 	}
@@ -576,6 +683,14 @@ func (r *Runner) runRoot(ctx context.Context, h *hold, tasks []Task) (res []byte
 			}
 			if errors.As(herr, &lost) {
 				r.log.Warn("task's child lost its lease", zapTask(first), zapInt("attempt", attempt), zapErr(lost))
+				if attempt >= r.opts.CommitAttempts {
+					return nil, nil, errNotCommitted
+				}
+				continue
+			}
+			var cp *checkpointError
+			if errors.As(herr, &cp) {
+				r.log.Warn("task checkpoint failed", zapTask(first), zapInt("attempt", attempt), zapErr(cp.err))
 				if attempt >= r.opts.CommitAttempts {
 					return nil, nil, errNotCommitted
 				}

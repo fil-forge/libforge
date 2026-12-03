@@ -563,8 +563,11 @@ func (r *Runner) checkSync(s Spec) (*queue, error) {
 	return q, nil
 }
 
+// insertTask inserts a task, keeping a row its ID already names: a tree run
+// again spawns the IDs it spawned before (tree.nextID).
 const insertTask = `INSERT INTO %s (id, subject, action, not_before, expires, args, sync, node)
-	VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+	ON CONFLICT (id) DO NOTHING`
 
 // Node returns the name this runner places its instance's tasks under
 // (Options.Node), or empty if it has none.
@@ -610,7 +613,7 @@ func (r *Runner) SubmitAllTx(ctx context.Context, tx pgx.Tx, specs []Spec) ([]Ta
 			return nil, fmt.Errorf("task runner: SubmitAllTx: tasks of %s and %s", q.name, sq.name)
 		}
 	}
-	ids, sql, args, err := insertSpecs(q, specs)
+	ids, sql, args, err := insertSpecs(q, specs, freshID)
 	if err != nil {
 		return nil, err
 	}
@@ -636,7 +639,7 @@ func (r *Runner) SubmitAll(ctx context.Context, specs []Spec) ([]TaskID, error) 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var spawned []*queue
-	ids, err := r.submitAll(specs, func(q *queue, sql string, args []any) error {
+	ids, err := r.submitAll(specs, freshID, func(q *queue, sql string, args []any) error {
 		if _, err := tx.Exec(ctx, sql, args...); err != nil {
 			return fmt.Errorf("submit %s tasks: %w", q.name, err)
 		}
@@ -658,7 +661,7 @@ func (r *Runner) SubmitAll(ctx context.Context, specs []Spec) ([]TaskID, error) 
 // submitAll checks specs and hands exec the statement for each queue they
 // are on, in the order the queues first appear, and returns the tasks' IDs in
 // the order of specs.
-func (r *Runner) submitAll(specs []Spec, exec func(q *queue, sql string, args []any) error) ([]TaskID, error) {
+func (r *Runner) submitAll(specs []Spec, newID func() TaskID, exec func(q *queue, sql string, args []any) error) ([]TaskID, error) {
 	var order []*queue
 	byQueue := map[*queue][]int{}
 	for i, s := range specs {
@@ -678,7 +681,7 @@ func (r *Runner) submitAll(specs []Spec, exec func(q *queue, sql string, args []
 		for j, i := range idx {
 			group[j] = specs[i]
 		}
-		gids, sql, args, err := insertSpecs(q, group)
+		gids, sql, args, err := insertSpecs(q, group, newID)
 		if err != nil {
 			return nil, err
 		}
@@ -697,17 +700,14 @@ func (r *Runner) submitAll(specs []Spec, exec func(q *queue, sql string, args []
 // with the same subject and action, the one with the later NotBefore is
 // added, and both are given its ID: one statement cannot replace a row it
 // inserted.
-func insertSpecs(q *queue, specs []Spec) ([]TaskID, string, []any, error) {
+func insertSpecs(q *queue, specs []Spec, newID func() TaskID) ([]TaskID, string, []any, error) {
 	ids := make([]TaskID, len(specs))
 	// kept is, for each replacement's (subject, action), the index of the
 	// spec that stands for it.
 	type key struct{ subject, action string }
 	kept := map[key]int{}
 	for i, s := range specs {
-		var err error
-		if ids[i], err = uuid.NewV7(); err != nil {
-			return nil, "", nil, err
-		}
+		ids[i] = newID()
 		if !s.Replace {
 			continue
 		}
@@ -741,10 +741,13 @@ func insertSpecs(q *queue, specs []Spec) ([]TaskID, string, []any, error) {
 		cols.nodes = append(cols.nodes, s.Node)
 		cols.replaceable = append(cols.replaceable, s.Replace)
 	}
+	// A row an ID already names is kept (see insertTask); a replacement
+	// cannot say so in a second ON CONFLICT, so the select leaves it out.
 	return ids, `INSERT INTO ` + q.tasks + ` AS t (id, subject, action, not_before, expires, args, sync, node, replaceable)
 	SELECT u.id, u.subject, u.action, u.not_before, u.expires, u.args, false, u.node, u.replaceable
 	FROM unnest($1::uuid[], $2::text[], $3::text[], $4::timestamptz[], $5::timestamptz[], $6::bytea[], $7::text[], $8::boolean[])
 		WITH ORDINALITY AS u(id, subject, action, not_before, expires, args, node, replaceable, i)
+	WHERE NOT EXISTS (SELECT 1 FROM ` + q.tasks + ` e WHERE e.id = u.id)
 	ORDER BY u.i
 	ON CONFLICT (subject, action) WHERE state = 'pending' AND replaceable AND started IS NULL
 	DO UPDATE SET id = EXCLUDED.id, seq = DEFAULT, created = EXCLUDED.created,
@@ -752,6 +755,11 @@ func insertSpecs(q *queue, specs []Spec) ([]TaskID, string, []any, error) {
 		node = EXCLUDED.node
 	WHERE t.not_before < EXCLUDED.not_before`,
 		[]any{cols.ids, cols.subjects, cols.actions, cols.notBefore, cols.expires, cols.args, cols.nodes, cols.replaceable}, nil
+}
+
+// freshID returns a new task ID for a top-level submission.
+func freshID() TaskID {
+	return uuid.Must(uuid.NewV7())
 }
 
 type execer interface {
@@ -795,9 +803,18 @@ func (r *Runner) submit(ctx context.Context, db execer, s Spec) (TaskID, error) 
 // Give a sync task an Expires, or a ctx with a deadline, whenever a caller
 // that has given up must not see the task take effect later.
 func (r *Runner) Run(ctx context.Context, s Spec) ([]byte, error) {
+	_, res, err := r.RunTask(ctx, s)
+	return res, err
+}
+
+// RunTask is Run that also returns the task's ID, known once the task is
+// submitted and returned whatever its outcome, for a caller that must act on
+// the task it ran: one that expedites what the task's handler spawned before
+// it failed, say.
+func (r *Runner) RunTask(ctx context.Context, s Spec) (TaskID, []byte, error) {
 	ctx, leave, err := r.enterInline(ctx)
 	if err != nil {
-		return nil, err
+		return TaskID{}, nil, err
 	}
 	defer leave()
 	if s.Expires == nil {
@@ -807,11 +824,11 @@ func (r *Runner) Run(ctx context.Context, s Spec) ([]byte, error) {
 	}
 	q, err := r.checkSync(s)
 	if err != nil {
-		return nil, err
+		return TaskID{}, nil, err
 	}
 	id, err := uuid.NewV7()
 	if err != nil {
-		return nil, err
+		return TaskID{}, nil, err
 	}
 	var seq int64
 	var created time.Time
@@ -824,7 +841,7 @@ func (r *Runner) Run(ctx context.Context, s Spec) ([]byte, error) {
 		VALUES ($1, $2, $3, $4, $5, true, $6, now() + $7 * interval '1 millisecond') RETURNING seq, created`,
 		id, s.Subject, s.Action, s.Expires, s.Args, s.Node, r.opts.LeaseTTL.Milliseconds()).Scan(&seq, &created); err != nil {
 		r.stopWaiting(q, id)
-		return nil, fmt.Errorf("submit %s.%s: %w", s.Queue, s.Action, err)
+		return id, nil, fmt.Errorf("submit %s.%s: %w", s.Queue, s.Action, err)
 	}
 	age := treeAge{created, id}
 	key := subjectKey{q.name, s.Subject}
@@ -853,7 +870,7 @@ func (r *Runner) Run(ctx context.Context, s Spec) ([]byte, error) {
 			w := r.awaitTurn(ctx, q, id, turn, r.opts.PollInterval, s.Expires, TaskID{})
 			if w.done {
 				finished = w.finished
-				return w.res, w.err
+				return id, w.res, w.err
 			}
 			if w.woken {
 				wait = newBackoff(r.opts.PollInterval)
@@ -867,14 +884,14 @@ func (r *Runner) Run(ctx context.Context, s Spec) ([]byte, error) {
 		var behind TaskID
 		h, task, stop, err := r.takeTurn(ctx, q, s.Subject, age, seq, id)
 		if err != nil {
-			return nil, err
+			return id, nil, err
 		}
 		if h != nil && ctx.Err() != nil {
 			// The take landed after the caller gave up: hand the lease back
 			// rather than start the task for no one.
 			h.turn = turn
 			r.endHold(ctx, h, nil)
-			return nil, ctx.Err()
+			return id, nil, ctx.Err()
 		}
 		if h != nil || stop != nil {
 			d := drained{stop: stop}
@@ -893,7 +910,7 @@ func (r *Runner) Run(ctx context.Context, s Spec) ([]byte, error) {
 			}
 			if d.ran {
 				finished = true
-				return d.res, d.err
+				return id, d.res, d.err
 			}
 			var die *dieError
 			var yield *yieldError
@@ -907,7 +924,7 @@ func (r *Runner) Run(ctx context.Context, s Spec) ([]byte, error) {
 			case errors.As(d.stop, &yield):
 				// An older sync task's caller is waiting for the lease.
 				if err := r.waitTask(ctx, yield.id, key, r.opts.PollInterval); err != nil {
-					return nil, err
+					return id, nil, err
 				}
 			case errors.As(d.stop, &ahead):
 				// A task due ahead is a worker's to run: wake them, and wait
@@ -919,9 +936,9 @@ func (r *Runner) Run(ctx context.Context, s Spec) ([]byte, error) {
 				r.pokeQueue(q)
 				pause, behind = r.opts.PollInterval, ahead.id
 			case ctx.Err() != nil:
-				return nil, ctx.Err()
+				return id, nil, ctx.Err()
 			default:
-				return nil, d.stop
+				return id, nil, d.stop
 			}
 		}
 		if pause == 0 {
@@ -929,7 +946,7 @@ func (r *Runner) Run(ctx context.Context, s Spec) ([]byte, error) {
 		}
 		if w := r.awaitTurn(ctx, q, id, turn, pause, s.Expires, behind); w.done {
 			finished = w.finished
-			return w.res, w.err
+			return id, w.res, w.err
 		}
 	}
 }
