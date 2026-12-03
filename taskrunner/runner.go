@@ -564,7 +564,7 @@ func (r *Runner) checkSync(s Spec) (*queue, error) {
 }
 
 // insertTask inserts a task, keeping a row its ID already names: a tree run
-// again spawns the IDs it spawned before (tree.nextID).
+// again gives its spawns the IDs it gave them before (tree.nextID).
 const insertTask = `INSERT INTO %s (id, subject, action, not_before, expires, args, sync, node)
 	VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 	ON CONFLICT (id) DO NOTHING`
@@ -661,7 +661,7 @@ func (r *Runner) SubmitAll(ctx context.Context, specs []Spec) ([]TaskID, error) 
 // submitAll checks specs and hands exec the statement for each queue they
 // are on, in the order the queues first appear, and returns the tasks' IDs in
 // the order of specs.
-func (r *Runner) submitAll(specs []Spec, newID func() TaskID, exec func(q *queue, sql string, args []any) error) ([]TaskID, error) {
+func (r *Runner) submitAll(specs []Spec, newID func(Spec) TaskID, exec func(q *queue, sql string, args []any) error) ([]TaskID, error) {
 	var order []*queue
 	byQueue := map[*queue][]int{}
 	for i, s := range specs {
@@ -700,14 +700,14 @@ func (r *Runner) submitAll(specs []Spec, newID func() TaskID, exec func(q *queue
 // with the same subject and action, the one with the later NotBefore is
 // added, and both are given its ID: one statement cannot replace a row it
 // inserted.
-func insertSpecs(q *queue, specs []Spec, newID func() TaskID) ([]TaskID, string, []any, error) {
+func insertSpecs(q *queue, specs []Spec, newID func(Spec) TaskID) ([]TaskID, string, []any, error) {
 	ids := make([]TaskID, len(specs))
 	// kept is, for each replacement's (subject, action), the index of the
 	// spec that stands for it.
 	type key struct{ subject, action string }
 	kept := map[key]int{}
 	for i, s := range specs {
-		ids[i] = newID()
+		ids[i] = newID(s)
 		if !s.Replace {
 			continue
 		}
@@ -758,7 +758,7 @@ func insertSpecs(q *queue, specs []Spec, newID func() TaskID) ([]TaskID, string,
 }
 
 // freshID returns a new task ID for a top-level submission.
-func freshID() TaskID {
+func freshID(Spec) TaskID {
 	return uuid.Must(uuid.NewV7())
 }
 

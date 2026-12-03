@@ -101,7 +101,7 @@ func add(ctx context.Context, ex *taskrunner.Exec, task taskrunner.Task) ([]byte
 }
 ```
 
-A handler returns a checkpoint's error as it is, or wrapped. The runner treats it as a failed commit: the tree runs again from scratch, up to `Options.CommitAttempts` times. So the writes before a checkpoint must be idempotent, as the handler's effects already must be. The spawns are: a tree spawns the same task IDs on every run, derived from its root's ID, and a row an ID already names is kept rather than inserted again. Only a root task may checkpoint; a sync child's writes commit with its parent's, and `ex.Checkpoint` in one returns `ErrCheckpointInChild`.
+A handler returns a checkpoint's error as it is, or wrapped. The runner treats it as a failed commit: the tree runs again from scratch, up to `Options.CommitAttempts` times. So the writes before a checkpoint must be idempotent, as the handler's effects already must be. The spawns are: a spawn's ID names the spawn itself, derived from the tree's roots and the spec's queue, subject, action and args, so a run of the tree again gives the same spawn the same ID, and a row an ID already names is kept rather than inserted again. A spawn the earlier run did not make gets an ID of its own, whatever its place in the order. Only a root task may checkpoint; a sync child's writes commit with its parent's, and `ex.Checkpoint` in one returns `ErrCheckpointInChild`.
 
 ## Submitting tasks
 

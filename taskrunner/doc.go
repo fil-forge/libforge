@@ -27,7 +27,8 @@
 // its writes and spawns so far commit in a transaction of their own, under
 // the leases the tree holds, and the handler carries on. A tree run again
 // after a failed commit lists them again, so they must be idempotent, and
-// its spawns land once, since a tree spawns the same task IDs on every run.
+// its spawns land once, since a tree gives the same spawn the same ID on
+// every run.
 //
 // A handler's context ends when a lease its tree runs under is lost or is
 // about to expire unrenewed, so a handler that passes its context to its

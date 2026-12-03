@@ -3,6 +3,7 @@ package taskrunner_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -196,4 +197,109 @@ func TestCheckOwnWritesAllowsReadsAfterACheckpoint(t *testing.T) {
 			return [2]int{a, b}, err
 		},
 	})
+}
+
+// A spawn's ID names the spawn itself, so a batch run again with another
+// member, or with its spawns in another order, keeps every spawn: here a
+// fails before spawning while b spawns, then a's retry runs with c, and all
+// three spawns are queued.
+func TestBatchSpawnsAreKeptAcrossRuns(t *testing.T) {
+	f := newFixture(t, 1)
+	f.handle(t, qMiddle, "noop", noopHandler)
+	var runs atomic.Int32
+	retry := taskrunner.RetryPolicy{First: 200 * time.Millisecond, Attempts: 2, HoldsSubject: true}
+	err := f.r.HandleBatch(qTop, "register", 3, func(ctx context.Context, ex *taskrunner.Exec, tasks []taskrunner.Task) ([]taskrunner.Outcome, error) {
+		run := runs.Add(1)
+		outcomes := make([]taskrunner.Outcome, len(tasks))
+		for i, task := range tasks {
+			if run == 1 && string(task.Args) == "a" {
+				outcomes[i].Err = errors.New("not yet")
+				continue
+			}
+			later := time.Now().Add(time.Hour)
+			if _, err := ex.Submit(ctx, taskrunner.Spec{Queue: qMiddle, Subject: string(task.Args), Action: "noop", Args: task.Args, NotBefore: &later}); err != nil {
+				return nil, err
+			}
+		}
+		return outcomes, nil
+	}, taskrunner.WithRetry(retry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.migrate(t)
+	ctx := waitCtx(t)
+	ids := map[string]taskrunner.TaskID{}
+	for _, a := range []string{"a", "b"} {
+		if ids[a], err = f.r.Submit(ctx, taskrunner.Spec{Queue: qTop, Subject: "space", Action: "register", Args: []byte(a)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.start(t)
+	if _, err := f.r.Wait(ctx, qTop, ids["b"]); err != nil {
+		t.Fatal(err)
+	}
+	// c waits behind a's retry, and runs in its batch.
+	if ids["c"], err = f.r.Submit(ctx, taskrunner.Spec{Queue: qTop, Subject: "space", Action: "register", Args: []byte("c")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []string{"a", "c"} {
+		if _, err := f.r.Wait(ctx, qTop, ids[a]); err != nil {
+			t.Fatalf("wait for %s: %v", a, err)
+		}
+	}
+
+	if n := runs.Load(); n != 2 {
+		t.Fatalf("batch handler ran %d times, want 2", n)
+	}
+	var spawned []string
+	for _, task := range f.queued(t, qMiddle) {
+		spawned = append(spawned, string(task.Args))
+	}
+	slices.Sort(spawned)
+	if want := []string{"a", "b", "c"}; !slices.Equal(spawned, want) {
+		t.Errorf("spawned noops = %v, want %v", spawned, want)
+	}
+}
+
+// A checkpointed replacement's child may run before the tree commits. A run
+// of the tree again then submits the same ID, which names a row the
+// replacement's own conflict no longer matches, and the row is kept.
+func TestCheckpointedReplacementIsKeptOnceItsChildRan(t *testing.T) {
+	f := newFixture(t, 1)
+	f.handle(t, qMiddle, "noop", noopHandler)
+	var runs atomic.Int32
+	f.handle(t, qTop, "add", func(ctx context.Context, ex *taskrunner.Exec, task taskrunner.Task) ([]byte, error) {
+		run := runs.Add(1)
+		now := time.Now()
+		id, err := ex.Submit(ctx, taskrunner.Spec{Queue: qMiddle, Subject: "r", Action: "noop", NotBefore: &now, Replace: true})
+		if err != nil {
+			return nil, err
+		}
+		if err := ex.Checkpoint(ctx); err != nil {
+			return nil, err
+		}
+		if run == 1 {
+			if _, err := f.r.Wait(ctx, qMiddle, id); err != nil {
+				return nil, err
+			}
+			// Affects no row, so the commit fails and the tree runs again.
+			if err := ex.WriteConditional(ctx, `UPDATE `+f.env.Table("items")+` SET v = v WHERE k = 'missing'`); err != nil {
+				return nil, err
+			}
+		}
+		return []byte("ok"), nil
+	})
+	f.start(t)
+
+	res, err := f.r.Run(waitCtx(t), taskrunner.Spec{Queue: qTop, Subject: "s", Action: "add"})
+	if err != nil || string(res) != "ok" {
+		t.Fatalf("Run = %q, %v; want ok", res, err)
+	}
+	if n := runs.Load(); n != 2 {
+		t.Fatalf("handler ran %d times, want 2", n)
+	}
+	spawned := f.queued(t, qMiddle)
+	if len(spawned) != 1 || spawned[0].State != "succeeded" {
+		t.Errorf("spawned tasks = %+v, want the one noop, succeeded", spawned)
+	}
 }
