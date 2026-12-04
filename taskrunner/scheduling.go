@@ -486,7 +486,7 @@ func (r *Runner) failOrRetry(ctx context.Context, h *hold, a *action, tasks []Ta
 	var rec failures
 	rec.queue(b, h, a, tasks, errs, nil)
 	if err := tx.SendBatch(ctx, b).Close(); err != nil {
-		return err
+		return fmt.Errorf("record failure of %s.%s: %w", tasks[0].Queue, tasks[0].Action, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("record failure of %s.%s: %w", tasks[0].Queue, tasks[0].Action, err)
