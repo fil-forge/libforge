@@ -55,13 +55,26 @@ type tree struct {
 	// It fails the commit, as the same write would with writes held, rather
 	// than reaching the handler.
 	deferred error
+	// ns names the tasks the tree's spawns belong to: the batch as claimed,
+	// which stays the same while the tree runs again (spawnNamespace).
+	ns uuid.UUID
 	// spawns counts, by spawnKey, the tasks the tree has spawned or run as
 	// children, which numbers the IDs of identical ones (nextID).
 	spawns map[string]int
 }
 
+// spawnNamespace names the batch its spawns' IDs are derived under: every
+// task claimed, whether or not it is still live when the tree runs again.
+func spawnNamespace(claimed []Task) uuid.UUID {
+	var ids []byte
+	for _, t := range claimed[1:] {
+		ids = append(ids, t.ID[:]...)
+	}
+	return uuid.NewSHA1(claimed[0].ID, ids)
+}
+
 // nextID returns the ID of a task the tree spawns or runs as a child: a
-// name for the spawn itself, derived from the tree's roots, the spec's
+// name for the spawn itself, derived from the batch claimed, the spec's
 // queue, subject, action and args, and its place among identical specs. A
 // run of the same tree again then gives the same spawn the same ID, so a row
 // a checkpoint committed is kept rather than inserted twice (insertSpec),
@@ -77,13 +90,7 @@ func (tr *tree) nextID(s Spec) TaskID {
 	}
 	n := tr.spawns[key]
 	tr.spawns[key] = n + 1
-	var name []byte
-	for _, t := range tr.roots {
-		name = append(name, t.ID[:]...)
-	}
-	name = append(name, key...)
-	name = binary.AppendUvarint(name, uint64(n))
-	return uuid.NewSHA1(tr.roots[0].ID, name)
+	return uuid.NewSHA1(tr.ns, binary.AppendUvarint([]byte(key), uint64(n)))
 }
 
 // spawnKey is what identifies a spawn within its tree: the spec's queue,
@@ -621,6 +628,7 @@ func (r *Runner) runRoot(ctx context.Context, h *hold, tasks []Task) (res []byte
 		}
 	}
 	live := tasks
+	ns := spawnNamespace(tasks)
 	start := time.Now()
 	a, ok := r.handler(actionKey{first.Queue, first.Action})
 	if !ok {
@@ -654,7 +662,7 @@ func (r *Runner) runRoot(ctx context.Context, h *hold, tasks []Task) (res []byte
 		if live = next; len(live) == 0 {
 			return nil, ErrExpired, nil
 		}
-		tr := &tree{r: r, roots: live, age: age, holds: map[subjectKey]*hold{}, rootHold: h, spawned: map[*queue]bool{}}
+		tr := &tree{r: r, roots: live, ns: ns, age: age, holds: map[subjectKey]*hold{}, rootHold: h, spawned: map[*queue]bool{}}
 		if r.opts.applyWritesImmediately {
 			tr.began = time.Now()
 			tx, err := r.db.Begin(ctx)
