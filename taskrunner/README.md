@@ -1,6 +1,6 @@
 # taskrunner
 
-Durable task queues in Postgres. At most one task per (queue, subject) runs at a time, and a task's database writes, the tasks it spawns and its completion commit together in one transaction once its handlers have run. Tasks survive a crash: a task is recorded before it runs, and one interrupted part way is run again once its lease expires.
+Durable task queues in Postgres. At most one task per (queue, subject) runs at a time, and a task's database writes, the tasks it spawns and its completion commit together in one transaction once its handlers have run, its statements sent to the database together in one round trip. Tasks survive a crash: a task is recorded before it runs, and one interrupted part way is run again once its lease expires.
 
 The package imports nothing else from libforge. The design is in the [task runner RFC](https://github.com/fil-one/RFC/pull/40).
 

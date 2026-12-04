@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // write is one statement in a tree's write list.
@@ -248,24 +249,14 @@ func (tr *tree) checkpoint(ctx context.Context) error {
 		}
 		defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	}
-	if err := lockLease(ctx, tx, tr.rootHold, tr.r.opts.LeaseTTL); err != nil {
-		return err
-	}
+	b := &pgx.Batch{}
+	queueLockLease(b, tr.rootHold, tr.r.opts.LeaseTTL, errLeaseLost)
 	for _, h := range tr.holds {
-		if err := lockLease(ctx, tx, h, tr.r.opts.LeaseTTL); errors.Is(err, errLeaseLost) {
-			return fmt.Errorf("lease on %s/%s lost before checkpoint", h.q.name, h.subject)
-		} else if err != nil {
-			return err
-		}
+		queueLockLease(b, h, tr.r.opts.LeaseTTL, fmt.Errorf("lease on %s/%s lost before checkpoint", h.q.name, h.subject))
 	}
-	for _, w := range tr.writes {
-		tag, err := tx.Exec(ctx, w.sql, w.args...)
-		if err != nil {
-			return err
-		}
-		if w.conditional && tag.RowsAffected() == 0 {
-			return ErrConflict
-		}
+	tr.queueWrites(b)
+	if err := tx.SendBatch(ctx, b).Close(); err != nil {
+		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
@@ -496,32 +487,20 @@ func (tr *tree) commit(ctx context.Context, a *action, outcomes []Outcome) (*fai
 	if tr.deferred != nil {
 		return nil, tr.deferred
 	}
-	var err error
+	// The lease checks, the writes and the outcomes go to the database
+	// together, in one round trip, and each is checked once the batch has
+	// run. The first failure fails the commit.
+	b := &pgx.Batch{}
 	if tr.rootHold.releaseOnCommit {
-		err = deleteLease(ctx, tx, tr.rootHold)
+		queueDeleteLease(b, tr.rootHold)
 	} else {
-		err = lockLease(ctx, tx, tr.rootHold, tr.r.opts.LeaseTTL)
-	}
-	if err != nil {
-		return nil, err
+		queueLockLease(b, tr.rootHold, tr.r.opts.LeaseTTL, errLeaseLost)
 	}
 	for _, h := range tr.holds {
-		if err := lockLease(ctx, tx, h, tr.r.opts.LeaseTTL); errors.Is(err, errLeaseLost) {
-			// A child's subject can be leased afresh when the tree runs again.
-			return nil, fmt.Errorf("lease on %s/%s lost before commit", h.q.name, h.subject)
-		} else if err != nil {
-			return nil, err
-		}
+		// A child's subject can be leased afresh when the tree runs again.
+		queueLockLease(b, h, tr.r.opts.LeaseTTL, fmt.Errorf("lease on %s/%s lost before commit", h.q.name, h.subject))
 	}
-	for _, w := range tr.writes {
-		tag, err := tx.Exec(ctx, w.sql, w.args...)
-		if err != nil {
-			return nil, err
-		}
-		if w.conditional && tag.RowsAffected() == 0 {
-			return nil, ErrConflict
-		}
-	}
+	tr.queueWrites(b)
 	var failedTasks []Task
 	var failedErrs []error
 	var failedArgs [][]byte
@@ -532,20 +511,20 @@ func (tr *tree) commit(ctx context.Context, a *action, outcomes []Outcome) (*fai
 			failedArgs = append(failedArgs, outcomes[i].Args)
 			continue
 		}
-		tag, err := tx.Exec(ctx, `UPDATE `+tr.rootHold.q.tasks+` SET state = 'succeeded', result = $2, finished = now()
-			WHERE id = $1 AND state = 'pending'`, t.ID, outcomes[i].Result)
-		if err != nil {
-			return nil, err
-		}
-		if tag.RowsAffected() == 0 {
-			return nil, fmt.Errorf("task %s/%s is no longer pending", t.Queue, t.ID)
-		}
+		b.Queue(`UPDATE `+tr.rootHold.q.tasks+` SET state = 'succeeded', result = $2, finished = now()
+			WHERE id = $1 AND state = 'pending'`, t.ID, outcomes[i].Result).Exec(func(tag pgconn.CommandTag) error {
+			if tag.RowsAffected() == 0 {
+				return fmt.Errorf("task %s/%s is no longer pending", t.Queue, t.ID)
+			}
+			return nil
+		})
 	}
 	rec := &failures{}
 	if len(failedTasks) > 0 {
-		if err := rec.record(ctx, tx, tr.rootHold, a, failedTasks, failedErrs, failedArgs); err != nil {
-			return nil, err
-		}
+		rec.queue(b, tr.rootHold, a, failedTasks, failedErrs, failedArgs)
+	}
+	if err := tx.SendBatch(ctx, b).Close(); err != nil {
+		return nil, err
 	}
 	root := tr.rootHold
 	if !root.releaseOnCommit {
@@ -568,6 +547,25 @@ func (tr *tree) commit(ctx context.Context, a *action, outcomes []Outcome) (*fai
 	return rec, nil
 }
 
+// queueWrites queues the tree's write list on b, in order. A conditional
+// write that affects no rows fails the batch with ErrConflict.
+func (tr *tree) queueWrites(b *pgx.Batch) {
+	for _, w := range tr.writes {
+		qq := b.Queue(w.sql, w.args...)
+		if w.conditional {
+			qq.Exec(affectedRows)
+		}
+	}
+}
+
+// affectedRows checks a conditional write's command tag.
+func affectedRows(tag pgconn.CommandTag) error {
+	if tag.RowsAffected() == 0 {
+		return ErrConflict
+	}
+	return nil
+}
+
 // lockLease locks h's lease row for the rest of tx, and extends it by a
 // lease TTL from now, or returns errLeaseLost when another consumer owns it
 // now or it has expired, which leaves it free for one to take. Renewal skips
@@ -576,30 +574,42 @@ func (tr *tree) commit(ctx context.Context, a *action, outcomes []Outcome) (*fai
 // commits, so the caller records it on h (extend) once it has, as running
 // from before tx began: now() in a transaction is the time it started.
 func lockLease(ctx context.Context, tx pgx.Tx, h *hold, ttl time.Duration) error {
-	var one int
-	err := tx.QueryRow(ctx, `UPDATE `+h.q.leases+` SET expires = now() + $3 * interval '1 millisecond'
-		WHERE subject = $1 AND owner = $2 AND expires >= now() RETURNING 1`,
-		h.subject, h.token, ttl.Milliseconds()).Scan(&one)
-	if errors.Is(err, pgx.ErrNoRows) {
-		h.lose()
-		return errLeaseLost
-	}
-	return err
+	return leaseRow(h, errLeaseLost)(tx.QueryRow(ctx, lockLeaseSQL(h), h.subject, h.token, ttl.Milliseconds()))
 }
 
-// deleteLease is lockLease for a hold that ends with tx: it deletes h's
-// lease row, which stays locked until tx ends, so the release commits with
-// the task. It returns errLeaseLost as lockLease does.
-func deleteLease(ctx context.Context, tx pgx.Tx, h *hold) error {
-	var one int
-	err := tx.QueryRow(ctx, `DELETE FROM `+h.q.leases+`
+// queueLockLease queues lockLease's statement on b, and lost is what the
+// batch fails with when the row shows the lease lost.
+func queueLockLease(b *pgx.Batch, h *hold, ttl time.Duration, lost error) {
+	b.Queue(lockLeaseSQL(h), h.subject, h.token, ttl.Milliseconds()).QueryRow(leaseRow(h, lost))
+}
+
+func lockLeaseSQL(h *hold) string {
+	return `UPDATE ` + h.q.leases + ` SET expires = now() + $3 * interval '1 millisecond'
+		WHERE subject = $1 AND owner = $2 AND expires >= now() RETURNING 1`
+}
+
+// queueDeleteLease is queueLockLease for a hold that ends with the
+// transaction: it deletes h's lease row, which stays locked until the
+// transaction ends, so the release commits with the task. The batch fails
+// with errLeaseLost as lockLease does.
+func queueDeleteLease(b *pgx.Batch, h *hold) {
+	b.Queue(`DELETE FROM `+h.q.leases+`
 		WHERE subject = $1 AND owner = $2 AND expires >= now() RETURNING 1`,
-		h.subject, h.token).Scan(&one)
-	if errors.Is(err, pgx.ErrNoRows) {
-		h.lose()
-		return errLeaseLost
+		h.subject, h.token).QueryRow(leaseRow(h, errLeaseLost))
+}
+
+// leaseRow reads the row a lease statement returns: none means the lease is
+// lost, which it records on h and reports as lost.
+func leaseRow(h *hold, lost error) func(pgx.Row) error {
+	return func(row pgx.Row) error {
+		var one int
+		err := row.Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			h.lose()
+			return lost
+		}
+		return err
 	}
-	return err
 }
 
 // runRoot runs due tasks under h, their subject's lease: one task, or a batch
