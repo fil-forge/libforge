@@ -59,7 +59,7 @@ func evict(ctx context.Context, ex *taskrunner.Exec, task taskrunner.Task) ([]by
 
 Four rules follow from how the runner works:
 
-- **Writes go through `ex.Write`, and are not visible until the commit.** Read through `ex.DB()`, and decide from what was there before the task wrote anything. Never re-read a row your own task, or one of its children, has written.
+- **Writes go through `ex.Write`, and are not visible until the commit.** Read through `ex.DB()`, and decide from what was there before the task wrote anything. Never re-read a row your own task, or one of its children, has written. A write is one statement; the list is prepared before any of it runs, so a write cannot create a table a later one uses.
 - **Handlers must be idempotent.** Effects outside Postgres (a file removed, a network call) happen before the commit, so a crash between the two runs them again.
 - **Return any error before the first effect outside Postgres.** After that, fail only for something a retry cannot fix. An effect that must not be left unrecorded takes a checkpoint first (below).
 - **A sync child must be in a later queue,** and no task may spawn its own queue and action.

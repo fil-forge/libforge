@@ -118,7 +118,9 @@ func (ex *Exec) DB() Querier {
 	return ex.tr.r.db
 }
 
-// Write adds a statement to the tree's write list.
+// Write adds a statement to the tree's write list. The list goes to the
+// database as one batch, prepared before any of it runs, so a write is one
+// statement, and cannot create a table a later write uses.
 func (ex *Exec) Write(ctx context.Context, sql string, args ...any) error {
 	return ex.tr.add(ctx, write{sql: sql, args: args})
 }
