@@ -22,10 +22,12 @@
 // only at the commit. taskrunnertest.CheckOwnWrites runs a tree both ways to
 // catch a handler that does.
 //
-// A handler whose next effect outside Postgres must not be left unrecorded,
-// as an upload the provider then keeps is, checkpoints first (Exec.Checkpoint):
-// its writes and spawns so far commit in a transaction of their own, under
-// the leases the tree holds, and the handler carries on. A tree run again
+// A handler whose next effect outside Postgres must not be left unrecorded
+// checkpoints first (Exec.Checkpoint): its writes and spawns so far commit in
+// a transaction of their own, under the leases the tree holds, and the
+// handler carries on. For example, a handler about to conclude an upload the
+// provider will then keep checkpoints the rows that would release it, so a
+// failure after the conclude still leaves them in place. A tree run again
 // after a failed commit lists them again, so they must be idempotent, and
 // its spawns land once, since a tree gives the same spawn the same ID on
 // every run.
