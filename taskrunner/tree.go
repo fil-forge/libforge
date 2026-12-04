@@ -55,42 +55,35 @@ type tree struct {
 	// It fails the commit, as the same write would with writes held, rather
 	// than reaching the handler.
 	deferred error
-	// ns names the tasks the tree's spawns belong to: the batch as claimed,
-	// which stays the same while the tree runs again (spawnNamespace).
-	ns uuid.UUID
+	// batch is set when the roots are a batching action's, which cannot
+	// checkpoint, so its spawns need no IDs a run again would repeat.
+	batch bool
 	// spawns counts, by spawnKey, the tasks the tree has spawned or run as
 	// children, which numbers the IDs of identical ones (nextID).
 	spawns map[string]int
 }
 
-// spawnNamespace names the batch its spawns' IDs are derived under: every
-// task claimed, whether or not it is still live when the tree runs again.
-func spawnNamespace(claimed []Task) uuid.UUID {
-	var ids []byte
-	for _, t := range claimed[1:] {
-		ids = append(ids, t.ID[:]...)
-	}
-	return uuid.NewSHA1(claimed[0].ID, ids)
-}
-
-// nextID returns the ID of a task the tree spawns or runs as a child: a
-// name for the spawn itself, derived from the batch claimed, the spec's
-// queue, subject, action and args, and its place among identical specs. A
-// run of the same tree again then gives the same spawn the same ID, so a row
-// a checkpoint committed is kept rather than inserted twice (insertSpec),
-// and gives a spawn it did not make before a fresh one: a batch run again
-// with another member, or one whose spawns came in another order, loses
-// none of them to a row of a different spawn's. The spec's times and node
-// are no part of the name, so a run that recomputes a deadline still
-// matches.
+// nextID returns the ID of a task the tree spawns or runs as a child. For a
+// single task it is a name for the spawn itself, derived from the task's
+// ID, the spec's queue, subject, action and args, and its place among
+// identical specs. A run of the task again then gives the same spawn the
+// same ID, so a row a checkpoint committed is kept rather than inserted
+// twice (insertSpec), and gives a spawn it did not make before a fresh one,
+// whatever its place in the order. The spec's times and node are no part of
+// the name, so a run that recomputes a deadline still matches. A batch's
+// spawns get fresh IDs: nothing of a batch's is committed before its run
+// ends, and its members are claimed in other company next time.
 func (tr *tree) nextID(s Spec) TaskID {
+	if tr.batch {
+		return freshID(s)
+	}
 	key := spawnKey(s)
 	if tr.spawns == nil {
 		tr.spawns = map[string]int{}
 	}
 	n := tr.spawns[key]
 	tr.spawns[key] = n + 1
-	return uuid.NewSHA1(tr.ns, binary.AppendUvarint([]byte(key), uint64(n)))
+	return uuid.NewSHA1(tr.roots[0].ID, binary.AppendUvarint([]byte(key), uint64(n)))
 }
 
 // spawnKey is what identifies a spawn within its tree: the spec's queue,
@@ -199,9 +192,10 @@ func (ex *Exec) SubmitAll(ctx context.Context, specs []Spec) ([]TaskID, error) {
 	})
 }
 
-// ErrCheckpointInChild refuses a checkpoint from a sync child, whose writes
-// commit with its parent's.
-var ErrCheckpointInChild = errors.New("task runner: a sync child cannot checkpoint")
+// ErrNoCheckpoint refuses a checkpoint from a sync child, whose writes
+// commit with its parent's, or from a batch, which has no task of its own to
+// name its spawns by when it runs again.
+var ErrNoCheckpoint = errors.New("task runner: a sync child or a batch cannot checkpoint")
 
 // checkpointError is a checkpoint's failure, which the runner treats as a
 // failed commit: the tree runs again from scratch.
@@ -225,8 +219,8 @@ func (e *checkpointError) Unwrap() error { return e.err }
 // handler's effects already must be. Its spawns are: a task spawned again by
 // a run of the same tree gets the same ID, and its row is kept once.
 func (ex *Exec) Checkpoint(ctx context.Context) error {
-	if len(ex.path) > 1 {
-		return ErrCheckpointInChild
+	if len(ex.path) > 1 || ex.tr.batch {
+		return ErrNoCheckpoint
 	}
 	if err := ex.tr.checkpoint(ctx); err != nil {
 		return &checkpointError{err}
@@ -628,7 +622,6 @@ func (r *Runner) runRoot(ctx context.Context, h *hold, tasks []Task) (res []byte
 		}
 	}
 	live := tasks
-	ns := spawnNamespace(tasks)
 	start := time.Now()
 	a, ok := r.handler(actionKey{first.Queue, first.Action})
 	if !ok {
@@ -662,7 +655,7 @@ func (r *Runner) runRoot(ctx context.Context, h *hold, tasks []Task) (res []byte
 		if live = next; len(live) == 0 {
 			return nil, ErrExpired, nil
 		}
-		tr := &tree{r: r, roots: live, ns: ns, age: age, holds: map[subjectKey]*hold{}, rootHold: h, spawned: map[*queue]bool{}}
+		tr := &tree{r: r, roots: live, batch: a.batch != nil, age: age, holds: map[subjectKey]*hold{}, rootHold: h, spawned: map[*queue]bool{}}
 		if r.opts.applyWritesImmediately {
 			tr.began = time.Now()
 			tx, err := r.db.Begin(ctx)

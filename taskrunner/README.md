@@ -103,7 +103,7 @@ func add(ctx context.Context, ex *taskrunner.Exec, task taskrunner.Task) ([]byte
 
 A handler may checkpoint as often as it has such effects: each checkpoint commits what the handler listed since the previous one, and a failure after it drops only what came later.
 
-A handler returns a checkpoint's error as it is, or wrapped. The runner treats it as a failed commit: the tree runs again from scratch, up to `Options.CommitAttempts` times, so the handler lists and checkpoints its earlier writes again, and they land as no-ops. So the writes before a checkpoint must be idempotent, as the handler's effects already must be. The spawns are: a spawn's ID names the spawn itself, derived from the tree's roots and the spec's queue, subject, action and args, so a run of the tree again gives the same spawn the same ID, and a row an ID already names is kept rather than inserted again. A spawn the earlier run did not make gets an ID of its own, whatever its place in the order. Only a root task may checkpoint; a sync child's writes commit with its parent's, and `ex.Checkpoint` in one returns `ErrCheckpointInChild`.
+A handler returns a checkpoint's error as it is, or wrapped. The runner treats it as a failed commit: the tree runs again from scratch, up to `Options.CommitAttempts` times, so the handler lists and checkpoints its earlier writes again, and they land as no-ops. So the writes before a checkpoint must be idempotent, as the handler's effects already must be. The spawns are: a spawn's ID names the spawn itself, derived from the task's ID and the spec's queue, subject, action and args, so a run of the task again gives the same spawn the same ID, and a row an ID already names is kept rather than inserted again. A spawn the earlier run did not make gets an ID of its own, whatever its place in the order. Only a task run on its own may checkpoint. A sync child's writes commit with its parent's, and a batch has no task of its own to name its spawns by when its members are claimed again in other company; `ex.Checkpoint` in either returns `ErrNoCheckpoint`.
 
 ## Submitting tasks
 
@@ -181,7 +181,7 @@ for id, c := range ended {
 
 ## Submitting from a handler
 
-`ex.Submit` adds an async task that commits with the submitting task, so it exists only if the submitter succeeds, or checkpoints first. Its ID is derived from the submitter's, so a run of the same tree again gives it the same ID. `ex.SubmitAll` adds many in one statement per queue, as `SubmitAllTx` does, for a handler that queues work for each of many subjects. `ex.Run` runs a sync child inline. The child's writes join its parent's, its subject stays leased until the parent commits, and if it fails, the parent fails too, even if the parent's handler carries on.
+`ex.Submit` adds an async task that commits with the submitting task, so it exists only if the submitter succeeds, or checkpoints first. Its ID is derived from the submitter's, so a run of the same task again gives it the same ID; a batch's spawns get fresh IDs. `ex.SubmitAll` adds many in one statement per queue, as `SubmitAllTx` does, for a handler that queues work for each of many subjects. `ex.Run` runs a sync child inline. The child's writes join its parent's, its subject stays leased until the parent commits, and if it fails, the parent fails too, even if the parent's handler carries on.
 
 ```go
 func commit(ctx context.Context, ex *taskrunner.Exec, task taskrunner.Task) ([]byte, error) {

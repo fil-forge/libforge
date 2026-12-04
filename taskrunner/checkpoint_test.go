@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -123,6 +124,30 @@ func TestCheckpointRunsAgainOnce(t *testing.T) {
 	}
 }
 
+// A batch has no task of its own to name its spawns by, so it cannot
+// checkpoint.
+func TestCheckpointRefusedInABatch(t *testing.T) {
+	f := newFixture(t, 1)
+	err := f.r.HandleBatch(qTop, "register", 3, func(ctx context.Context, ex *taskrunner.Exec, tasks []taskrunner.Task) ([]taskrunner.Outcome, error) {
+		return nil, taskrunner.Permanent(ex.Checkpoint(ctx))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.migrate(t)
+	ctx := waitCtx(t)
+	id, err := f.r.Submit(ctx, taskrunner.Spec{Queue: qTop, Subject: "space", Action: "register"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.start(t)
+
+	var failed *taskrunner.HandlerError
+	if _, err := f.r.Wait(ctx, qTop, id); !errors.As(err, &failed) || !strings.Contains(failed.Message, taskrunner.ErrNoCheckpoint.Error()) {
+		t.Fatalf("Wait error %v, want the handler's ErrNoCheckpoint", err)
+	}
+}
+
 // A sync child's writes commit with its parent, so it cannot checkpoint.
 func TestCheckpointRefusedInAChild(t *testing.T) {
 	f := newFixture(t, 1)
@@ -135,8 +160,8 @@ func TestCheckpointRefusedInAChild(t *testing.T) {
 	f.start(t)
 
 	_, err := f.r.Run(waitCtx(t), taskrunner.Spec{Queue: qTop, Subject: "p", Action: "parent"})
-	if !errors.Is(err, taskrunner.ErrCheckpointInChild) {
-		t.Fatalf("Run error %v, want ErrCheckpointInChild", err)
+	if !errors.Is(err, taskrunner.ErrNoCheckpoint) {
+		t.Fatalf("Run error %v, want ErrNoCheckpoint", err)
 	}
 }
 
@@ -301,60 +326,6 @@ func TestCheckpointedReplacementIsKeptOnceItsChildRan(t *testing.T) {
 	spawned := f.queued(t, qMiddle)
 	if len(spawned) != 1 || spawned[0].State != "succeeded" {
 		t.Errorf("spawned tasks = %+v, want the one noop, succeeded", spawned)
-	}
-}
-
-// A batch member that expires between runs of the tree leaves the batch's
-// spawn IDs as they were: a spawn a checkpoint committed is still kept, not
-// queued a second time.
-func TestCheckpointedSpawnIsKeptWhenABatchMemberExpires(t *testing.T) {
-	f := newFixture(t, 1)
-	f.handle(t, qMiddle, "noop", noopHandler)
-	var runs atomic.Int32
-	var sizes []int
-	err := f.r.HandleBatch(qTop, "register", 3, func(ctx context.Context, ex *taskrunner.Exec, tasks []taskrunner.Task) ([]taskrunner.Outcome, error) {
-		run := runs.Add(1)
-		sizes = append(sizes, len(tasks))
-		later := time.Now().Add(time.Hour)
-		if _, err := ex.Submit(ctx, taskrunner.Spec{Queue: qMiddle, Subject: "s", Action: "noop", NotBefore: &later}); err != nil {
-			return nil, err
-		}
-		if err := ex.Checkpoint(ctx); err != nil {
-			return nil, err
-		}
-		if run == 1 {
-			// b expires meanwhile, and the commit fails: the tree runs again
-			// with a alone.
-			time.Sleep(400 * time.Millisecond)
-			if err := ex.WriteConditional(ctx, `UPDATE `+f.env.Table("items")+` SET v = v WHERE k = 'missing'`); err != nil {
-				return nil, err
-			}
-		}
-		return make([]taskrunner.Outcome, len(tasks)), nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.migrate(t)
-	ctx := waitCtx(t)
-	a, err := f.r.Submit(ctx, taskrunner.Spec{Queue: qTop, Subject: "space", Action: "register", Args: []byte("a")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	soon := time.Now().Add(200 * time.Millisecond)
-	if _, err := f.r.Submit(ctx, taskrunner.Spec{Queue: qTop, Subject: "space", Action: "register", Args: []byte("b"), Expires: &soon}); err != nil {
-		t.Fatal(err)
-	}
-	f.start(t)
-	if _, err := f.r.Wait(ctx, qTop, a); err != nil {
-		t.Fatal(err)
-	}
-
-	if want := []int{2, 1}; !slices.Equal(sizes, want) {
-		t.Fatalf("batch sizes by run = %v, want %v", sizes, want)
-	}
-	if spawned := f.queued(t, qMiddle); len(spawned) != 1 {
-		t.Errorf("spawned tasks = %+v, want the one noop", spawned)
 	}
 }
 
