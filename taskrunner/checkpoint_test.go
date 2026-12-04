@@ -357,3 +357,52 @@ func TestCheckpointedSpawnIsKeptWhenABatchMemberExpires(t *testing.T) {
 		t.Errorf("spawned tasks = %+v, want the one noop", spawned)
 	}
 }
+
+// A handler may checkpoint more than once: each checkpoint commits what was
+// listed since the last, and a failure after the second keeps both.
+func TestCheckpointTwice(t *testing.T) {
+	f := newFixture(t, 1)
+	boom := errors.New("boom")
+	f.handle(t, qMiddle, "noop", noopHandler)
+	f.handle(t, qTop, "add", func(ctx context.Context, ex *taskrunner.Exec, task taskrunner.Task) ([]byte, error) {
+		later := time.Now().Add(time.Hour)
+		for _, step := range []string{"a", "b"} {
+			if err := ex.Write(ctx, `INSERT INTO `+f.env.Table("items")+` (k, v) VALUES ($1, 1) ON CONFLICT (k) DO NOTHING`, step); err != nil {
+				return nil, err
+			}
+			if _, err := ex.Submit(ctx, taskrunner.Spec{Queue: qMiddle, Subject: step, Action: "noop", NotBefore: &later}); err != nil {
+				return nil, err
+			}
+			if err := ex.Checkpoint(ctx); err != nil {
+				return nil, err
+			}
+		}
+		if err := ex.Write(ctx, `INSERT INTO `+f.env.Table("items")+` (k, v) VALUES ('c', 1)`); err != nil {
+			return nil, err
+		}
+		return nil, boom
+	})
+	f.start(t)
+
+	_, err := f.r.Run(waitCtx(t), taskrunner.Spec{Queue: qTop, Subject: "s", Action: "add"})
+	if !errors.Is(err, boom) {
+		t.Fatalf("Run error %v, want boom", err)
+	}
+
+	for _, k := range []string{"a", "b"} {
+		if _, ok := f.item(t, k); !ok {
+			t.Errorf("checkpointed item %s missing", k)
+		}
+	}
+	if _, ok := f.item(t, "c"); ok {
+		t.Error("the failed task's write after the second checkpoint committed")
+	}
+	var spawned []string
+	for _, task := range f.queued(t, qMiddle) {
+		spawned = append(spawned, task.Subject)
+	}
+	slices.Sort(spawned)
+	if want := []string{"a", "b"}; !slices.Equal(spawned, want) {
+		t.Errorf("spawned noops = %v, want %v", spawned, want)
+	}
+}
