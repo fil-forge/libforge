@@ -377,3 +377,56 @@ func TestCheckpointTwice(t *testing.T) {
 		t.Errorf("spawned noops = %v, want %v", spawned, want)
 	}
 }
+
+// A spawn's ID is derived from the task that submits it, so two sync
+// children submitting the same spec keep both, even when the first skips
+// its spawn on a run of the tree again, having found its checkpointed rows
+// in place.
+func TestChildrenSpawnsAreTheirOwn(t *testing.T) {
+	f := newFixture(t, 1)
+	f.handle(t, qBottom, "noop", noopHandler)
+	later := time.Now().Add(time.Hour)
+	follow := taskrunner.Spec{Queue: qBottom, Subject: "s", Action: "noop", NotBefore: &later}
+	f.handle(t, qMiddle, "first", func(ctx context.Context, ex *taskrunner.Exec, task taskrunner.Task) ([]byte, error) {
+		if _, done := f.item(t, "first"); done {
+			return nil, nil // the checkpoint committed this child's work
+		}
+		if err := ex.Write(ctx, `INSERT INTO `+f.env.Table("items")+` (k, v) VALUES ('first', 1)`); err != nil {
+			return nil, err
+		}
+		_, err := ex.Submit(ctx, follow)
+		return nil, err
+	})
+	f.handle(t, qMiddle, "second", func(ctx context.Context, ex *taskrunner.Exec, task taskrunner.Task) ([]byte, error) {
+		_, err := ex.Submit(ctx, follow)
+		return nil, err
+	})
+	var runs atomic.Int32
+	f.handle(t, qTop, "parent", func(ctx context.Context, ex *taskrunner.Exec, task taskrunner.Task) ([]byte, error) {
+		if _, err := ex.Run(ctx, taskrunner.Spec{Queue: qMiddle, Subject: "a", Action: "first"}); err != nil {
+			return nil, err
+		}
+		if err := ex.Checkpoint(ctx); err != nil {
+			return nil, err
+		}
+		if _, err := ex.Run(ctx, taskrunner.Spec{Queue: qMiddle, Subject: "b", Action: "second"}); err != nil {
+			return nil, err
+		}
+		if runs.Add(1) == 1 {
+			// Affects no row, so the commit fails and the tree runs again.
+			return nil, ex.WriteConditional(ctx, `UPDATE `+f.env.Table("items")+` SET v = v WHERE k = 'missing'`)
+		}
+		return nil, nil
+	})
+	f.start(t)
+
+	if _, err := f.r.Run(waitCtx(t), taskrunner.Spec{Queue: qTop, Subject: "p", Action: "parent"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := runs.Load(); n != 2 {
+		t.Fatalf("parent ran %d times, want 2", n)
+	}
+	if spawned := f.queued(t, qBottom); len(spawned) != 2 {
+		t.Errorf("spawned noops = %+v, want one for each child", spawned)
+	}
+}

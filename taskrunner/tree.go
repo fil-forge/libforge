@@ -58,32 +58,30 @@ type tree struct {
 	// batch is set when the roots are a batching action's, which cannot
 	// checkpoint, so its spawns need no IDs a run again would repeat.
 	batch bool
-	// spawns counts, by spawnKey, the tasks the tree has spawned or run as
-	// children, which numbers the IDs of identical ones (nextID).
-	spawns map[string]int
 }
 
-// nextID returns the ID of a task the tree spawns or runs as a child. For a
-// single task it is a name for the spawn itself, derived from the task's
-// ID, the spec's queue, subject, action and args, and its place among
-// identical specs. A run of the task again then gives the same spawn the
-// same ID, so a row a checkpoint committed is kept rather than inserted
-// twice (insertSpec), and gives a spawn it did not make before a fresh one,
-// whatever its place in the order. The spec's times and node are no part of
-// the name, so a run that recomputes a deadline still matches. A batch's
-// spawns get fresh IDs: nothing of a batch's is committed before its run
-// ends, and its members are claimed in other company next time.
-func (tr *tree) nextID(s Spec) TaskID {
-	if tr.batch {
+// nextID returns the ID of a task the handler spawns or runs as a child: a
+// name for the spawn itself, derived from the ID of the task that submits
+// it, the spec's queue, subject, action and args, and its place among the
+// identical specs that task submitted. A run of the tree again then gives
+// the same spawn the same ID, so a row a checkpoint committed is kept rather
+// than inserted twice (insertSpec), and gives a spawn it did not make before
+// a fresh one, whatever its place in the order and whatever another task of
+// the tree submits. The spec's times and node are no part of the name, so a
+// run that recomputes a deadline still matches. A batch's spawns get fresh
+// IDs: nothing of a batch's is committed before its run ends, and its
+// members are claimed in other company next time.
+func (ex *Exec) nextID(s Spec) TaskID {
+	if ex.tr.batch {
 		return freshID(s)
 	}
 	key := spawnKey(s)
-	if tr.spawns == nil {
-		tr.spawns = map[string]int{}
+	if ex.spawns == nil {
+		ex.spawns = map[string]int{}
 	}
-	n := tr.spawns[key]
-	tr.spawns[key] = n + 1
-	return uuid.NewSHA1(tr.roots[0].ID, binary.AppendUvarint([]byte(key), uint64(n)))
+	n := ex.spawns[key]
+	ex.spawns[key] = n + 1
+	return uuid.NewSHA1(ex.task.ID, binary.AppendUvarint([]byte(key), uint64(n)))
 }
 
 // spawnKey is what identifies a spawn within its tree: the spec's queue,
@@ -105,6 +103,9 @@ type Exec struct {
 	task Task
 	// path is the (queue, action) of this task and every ancestor.
 	path []actionKey
+	// spawns counts, by spawnKey, the tasks this task has spawned or run as
+	// children, which numbers the IDs of identical ones (nextID).
+	spawns map[string]int
 }
 
 // DB returns what the handler reads through. Rows the tree has written are
@@ -163,7 +164,7 @@ func (ex *Exec) Submit(ctx context.Context, s Spec) (TaskID, error) {
 	if slices.Contains(ex.path, actionKey{s.Queue, s.Action}) {
 		return TaskID{}, fmt.Errorf("%s.%s: %w", s.Queue, s.Action, ErrRecursion)
 	}
-	id := ex.tr.nextID(s)
+	id := ex.nextID(s)
 	sql, args := insertSpec(q, id, s, false)
 	if err := ex.tr.add(ctx, write{sql: sql, args: args}); err != nil {
 		return TaskID{}, err
@@ -183,7 +184,7 @@ func (ex *Exec) SubmitAll(ctx context.Context, specs []Spec) ([]TaskID, error) {
 			return nil, fmt.Errorf("%s.%s: %w", s.Queue, s.Action, ErrRecursion)
 		}
 	}
-	return ex.tr.r.submitAll(specs, ex.tr.nextID, func(q *queue, sql string, args []any) error {
+	return ex.tr.r.submitAll(specs, ex.nextID, func(q *queue, sql string, args []any) error {
 		if err := ex.tr.add(ctx, write{sql: sql, args: args}); err != nil {
 			return err
 		}
@@ -209,8 +210,10 @@ func (e *checkpointError) Unwrap() error { return e.err }
 // handler can go on to an effect outside Postgres that must not be left
 // unrecorded: a network call whose outcome nothing would otherwise ever
 // clean up. The rows are then visible through DB, and the handler's later
-// writes commit with the task as usual. Only a root task may checkpoint; a
-// sync child's writes commit with its parent's.
+// writes commit with the task as usual. Only a root task of a non-batching
+// action may checkpoint: a sync child's writes commit with its parent's, and
+// a batch has no task of its own to name its spawns by when it runs again.
+// Either gets ErrNoCheckpoint.
 //
 // A handler returns a checkpoint's error as it is, or wrapped: the runner
 // then runs the tree again from scratch, as after a failed commit, and fails
@@ -334,7 +337,7 @@ func (ex *Exec) run(ctx context.Context, s Spec) ([]byte, error) {
 		return nil, errLeaseLost
 	}
 
-	id := tr.nextID(s)
+	id := ex.nextID(s)
 	child := Task{ID: id, Queue: s.Queue, Subject: s.Subject, Action: s.Action, Created: time.Now(), Expires: s.Expires, Args: s.Args, Node: s.Node}
 	cex := &Exec{tr: tr, q: q, task: child, path: append(slices.Clone(ex.path), k)}
 
