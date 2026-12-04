@@ -30,6 +30,43 @@ func (t *Candidate) MarshalDagJSON(w io.Writer) error {
 	if err := jw.WriteObjectOpen(); err != nil {
 		return err
 	}
+
+	// t.Path ([]string) (slice)
+	if t.Path != nil {
+		if len("path") > 8192 {
+			return fmt.Errorf("string in field \"path\" was too long")
+		}
+		if err := jw.WriteString(string("path")); err != nil {
+			return fmt.Errorf("writing string for field \"path\": %w", err)
+		}
+		if err := jw.WriteObjectColon(); err != nil {
+			return err
+		}
+		if len(t.Path) > 8192 {
+			return fmt.Errorf("slice value in field t.Path was too long")
+		}
+
+		if err := jw.WriteArrayOpen(); err != nil {
+			return fmt.Errorf("writing array open for field t.Path: %w", err)
+		}
+		for i, v := range t.Path {
+			if i > 0 {
+				if err := jw.WriteComma(); err != nil {
+					return fmt.Errorf("writing comma for field t.Path: %w", err)
+				}
+			}
+			if len(v) > 8192 {
+				return fmt.Errorf("string in field v was too long")
+			}
+			if err := jw.WriteString(string(v)); err != nil {
+				return fmt.Errorf("writing string for field v: %w", err)
+			}
+		}
+		if err := jw.WriteArrayClose(); err != nil {
+			return fmt.Errorf("writing array close for field t.Path: %w", err)
+		}
+
+	}
 	if err := jw.WriteObjectClose(); err != nil {
 		return err
 	}
@@ -68,6 +105,53 @@ func (t *Candidate) UnmarshalDagJSON(r io.Reader) (err error) {
 				return fmt.Errorf("reading object colon for field Candidate: %w", err)
 			}
 			switch name {
+
+			// t.Path ([]string) (slice)
+			case "path":
+				{
+
+					if err := jr.ReadArrayOpen(); err != nil {
+						return fmt.Errorf("reading array open for field t.Path: %w", err)
+					}
+
+					close, err := jr.PeekArrayClose()
+					if err != nil {
+						return fmt.Errorf("peeking array close for field t.Path: %w", err)
+					}
+					if close {
+						if err := jr.ReadArrayClose(); err != nil {
+							return fmt.Errorf("reading array close for field t.Path: %w", err)
+						}
+
+					} else {
+						for i := 0; i < 8192; i++ {
+							item := make([]string, 1)
+							{
+								sval, err := jr.ReadString(8192)
+								if err != nil {
+									if errors.Is(err, jsg.ErrLimitExceeded) {
+										return fmt.Errorf("reading string for field item[0]: string too long")
+									}
+									return fmt.Errorf("reading string for field item[0]: %w", err)
+								}
+								item[0] = string(sval)
+							}
+							t.Path = append(t.Path, item[0])
+
+							close, err := jr.ReadArrayCloseOrComma()
+							if err != nil {
+								return fmt.Errorf("reading array close or comma for field t.Path: %w", err)
+							}
+							if close {
+								break
+							}
+							if i == 8192-1 {
+								return fmt.Errorf("reading array for field t.Path: slice too large")
+							}
+						}
+					}
+
+				}
 			default:
 				// Field doesn't exist on this type, so ignore it
 				if err := jr.DiscardType(); err != nil {
@@ -99,6 +183,7 @@ func (t *PutArguments) MarshalDagJSON(w io.Writer) error {
 	if err := jw.WriteObjectOpen(); err != nil {
 		return err
 	}
+	written := false
 
 	// t.Candidates (routing.CandidateSet) (struct)
 	if len("candidates") > 8192 {
@@ -112,6 +197,38 @@ func (t *PutArguments) MarshalDagJSON(w io.Writer) error {
 	}
 	if err := t.Candidates.MarshalDagJSON(jw); err != nil {
 		return fmt.Errorf("marshaling field t.Candidates: %w", err)
+	}
+	written = true
+	if t.Level != nil {
+		if written {
+			if err := jw.WriteComma(); err != nil {
+				return err
+			}
+		}
+	}
+
+	// t.Level (uint64) (uint64)
+	if t.Level != nil {
+		if len("level") > 8192 {
+			return fmt.Errorf("string in field \"level\" was too long")
+		}
+		if err := jw.WriteString(string("level")); err != nil {
+			return fmt.Errorf("writing string for field \"level\": %w", err)
+		}
+		if err := jw.WriteObjectColon(); err != nil {
+			return err
+		}
+
+		if t.Level == nil {
+			if err := jw.WriteNull(); err != nil {
+				return fmt.Errorf("writing null for field t.Level: %w", err)
+			}
+		} else {
+			if err := jw.WriteUint64(uint64(*t.Level)); err != nil {
+				return fmt.Errorf("writing uint64 for field t.Level: %w", err)
+			}
+		}
+
 	}
 	if err := jw.WriteObjectClose(); err != nil {
 		return err
@@ -159,6 +276,20 @@ func (t *PutArguments) UnmarshalDagJSON(r io.Reader) (err error) {
 					return fmt.Errorf("unmarshaling t.Candidates: %w", err)
 				}
 
+				// t.Level (uint64) (uint64)
+			case "level":
+				{
+
+					nval, err := jr.ReadNumberAsUint64OrNull()
+					if err != nil {
+						return fmt.Errorf("reading uint64 or null for field t.Level: %w", err)
+					}
+					if nval != nil {
+						typed := uint64(*nval)
+						t.Level = &typed
+					}
+
+				}
 			default:
 				// Field doesn't exist on this type, so ignore it
 				if err := jr.DiscardType(); err != nil {

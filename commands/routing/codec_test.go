@@ -55,6 +55,23 @@ func TestPutArgumentsRoundTrip(t *testing.T) {
 	require.Equal(t, `{"candidates":{"`+nodeA.String()+`":{},"`+nodeB.String()+`":{}}}`, roundTrip(t, in))
 }
 
+func TestPutArgumentsWithFailureDomainsRoundTrip(t *testing.T) {
+	level := uint64(2)
+	in := &routing.PutArguments{
+		Candidates: routing.CandidateSet{Entries: map[did.DID]routing.Candidate{
+			nodeA: {Path: []string{"us-east-1", "site-a", "enclosure-1", "disk-4"}},
+			nodeB: {Path: []string{"us-east-1", "site-a", "enclosure-2", "disk-9"}},
+		}},
+		Level: &level,
+	}
+	require.Equal(t,
+		`{"candidates":{`+
+			`"`+nodeA.String()+`":{"path":["us-east-1","site-a","enclosure-1","disk-4"]},`+
+			`"`+nodeB.String()+`":{"path":["us-east-1","site-a","enclosure-2","disk-9"]}},`+
+			`"level":2}`,
+		roundTrip(t, in))
+}
+
 func TestCandidateSetEmpty(t *testing.T) {
 	in := &routing.CandidateSet{Entries: map[did.DID]routing.Candidate{}}
 	require.Equal(t, `{}`, roundTrip(t, in))
