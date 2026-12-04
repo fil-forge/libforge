@@ -61,7 +61,7 @@ Four rules follow from how the runner works:
 
 - **Writes go through `ex.Write`, and are not visible until the commit.** Read through `ex.DB()`, and decide from what was there before the task wrote anything. Never re-read a row your own task, or one of its children, has written.
 - **Handlers must be idempotent.** Effects outside Postgres (a file removed, a network call) happen before the commit, so a crash between the two runs them again.
-- **Return any error before the first effect outside Postgres.** After that, fail only for something a retry cannot fix.
+- **Return any error before the first effect outside Postgres.** After that, fail only for something a retry cannot fix. An effect that must not be left unrecorded takes a checkpoint first (below).
 - **A sync child must be in a later queue,** and no task may spawn its own queue and action.
 
 ### Conditional writes
@@ -73,6 +73,39 @@ err := ex.WriteConditional(ctx,
 	`UPDATE app.shard_refs SET owned = true WHERE space = $1 AND digest = $2 AND NOT owned`,
 	space, digest)
 ```
+
+### Checkpoints
+
+A handler's writes and spawns commit when its task does, after every effect outside Postgres. That is right for an effect a crash can leave behind, such as an upload the provider expires on its own. It is wrong for one nothing would ever clean up: an upload the provider has accepted, say, which only a row of this task's would ever cause to be released. Such a handler checkpoints before the effect. `ex.Checkpoint` commits the writes and spawns listed so far in a transaction of their own, keeping every lease the tree holds, and the handler carries on; its later writes commit with the task as usual.
+
+```go
+func add(ctx context.Context, ex *taskrunner.Exec, task taskrunner.Task) ([]byte, error) {
+	// What must outlive a failure: the reference, and the expiry that drops it.
+	expire, err := ex.Submit(ctx, expireSpec)
+	if err != nil {
+		return nil, err
+	}
+	if err := ex.Write(ctx, `INSERT INTO app.pending_refs (add_task, expire_task, ...) VALUES ($1, $2, ...)
+		ON CONFLICT (add_task) DO NOTHING`, task.ID, expire); err != nil {
+		return nil, err
+	}
+	if err := ex.Checkpoint(ctx); err != nil {
+		return nil, err
+	}
+	location, err := conclude(ctx, task.Subject) // the provider accepts the blob
+	if err != nil {
+		return nil, err
+	}
+	// What the effect made true, committed with the task.
+	return nil, ex.Write(ctx, `INSERT INTO app.locations ...`, location)
+}
+```
+
+A handler may checkpoint as often as it has such effects: each checkpoint commits what the handler listed since the previous one, and a failure after it drops only what came later.
+
+A handler returns a checkpoint's error as it is, or wrapped. The runner treats it as a failed commit: the tree runs again from scratch, up to `Options.CommitAttempts` times, so the handler lists and checkpoints its earlier writes again, and they land as no-ops. So the writes before a checkpoint must be idempotent, as the handler's effects already must be. The spawns are: a spawn's ID names the spawn itself, derived from the ID of the task that submits it, the spec's queue, subject, action and args, and its place among that task's identical specs, so a run of the tree again gives the same spawn the same ID, and a row an ID already names is kept rather than inserted again. A spawn the earlier run did not make gets an ID of its own, whatever its place in the order and whatever another task of the tree submits.
+
+Only a root task of a non-batching action may checkpoint: one a worker claimed on its own, or one `Run` runs for a caller. A sync child cannot, as its writes commit with its parent's. A batch cannot either: its members are claimed in other company next time, so a batch has no task of its own to name a checkpointed spawn by when it runs again. `ex.Checkpoint` in either returns `ErrNoCheckpoint`.
 
 ## Submitting tasks
 
@@ -150,7 +183,7 @@ for id, c := range ended {
 
 ## Submitting from a handler
 
-`ex.Submit` adds an async task that commits with the submitting task, so it exists only if the submitter succeeds. `ex.SubmitAll` adds many in one statement per queue, as `SubmitAllTx` does, for a handler that queues work for each of many subjects. `ex.Run` runs a sync child inline. The child's writes join its parent's, its subject stays leased until the parent commits, and if it fails, the parent fails too, even if the parent's handler carries on.
+`ex.Submit` adds an async task that commits with the submitting task, so it exists only if the submitter succeeds, or checkpoints first. Its ID is derived from the submitter's, so a run of the same tree again gives it the same ID; a batch's spawns get fresh IDs. `ex.SubmitAll` adds many in one statement per queue, as `SubmitAllTx` does, for a handler that queues work for each of many subjects. `ex.Run` runs a sync child inline. The child's writes join its parent's, its subject stays leased until the parent commits, and if it fails, the parent fails too, even if the parent's handler carries on.
 
 ```go
 func commit(ctx context.Context, ex *taskrunner.Exec, task taskrunner.Task) ([]byte, error) {

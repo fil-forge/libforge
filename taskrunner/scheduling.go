@@ -144,8 +144,13 @@ func insertSpec(q *queue, id TaskID, s Spec, sync bool) (string, []any) {
 	if !s.Replace {
 		return fmt.Sprintf(insertTask, q.tasks), args
 	}
+	// A row the ID already names is kept, as insertTask keeps it; a
+	// replacement cannot say so in a second ON CONFLICT, so the select
+	// leaves it out. The row may have started or finished since a checkpoint
+	// committed it, so the replacement's own conflict would not find it.
 	return `INSERT INTO ` + q.tasks + ` AS t (id, subject, action, not_before, expires, args, sync, node, replaceable)
-	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true)
+	SELECT $1::uuid, $2::text, $3::text, $4::timestamptz, $5::timestamptz, $6::bytea, $7::boolean, $8::text, true
+	WHERE NOT EXISTS (SELECT 1 FROM ` + q.tasks + ` e WHERE e.id = $1)
 	ON CONFLICT (subject, action) WHERE state = 'pending' AND replaceable AND started IS NULL
 	DO UPDATE SET id = EXCLUDED.id, seq = DEFAULT, created = EXCLUDED.created,
 		not_before = EXCLUDED.not_before, expires = EXCLUDED.expires, args = EXCLUDED.args,
