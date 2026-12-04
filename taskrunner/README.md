@@ -105,7 +105,7 @@ A handler may checkpoint as often as it has such effects: each checkpoint commit
 
 A handler returns a checkpoint's error as it is, or wrapped. The runner treats it as a failed commit: the tree runs again from scratch, up to `Options.CommitAttempts` times, so the handler lists and checkpoints its earlier writes again, and they land as no-ops. So the writes before a checkpoint must be idempotent, as the handler's effects already must be. The spawns are: a spawn's ID names the spawn itself, derived from the task's ID and the spec's queue, subject, action and args, so a run of the task again gives the same spawn the same ID, and a row an ID already names is kept rather than inserted again. A spawn the earlier run did not make gets an ID of its own, whatever its place in the order.
 
-Only a task run on its own may checkpoint. A sync child's writes commit with its parent's, and a batch has no task of its own to name its spawns by when its members are claimed again in other company; `ex.Checkpoint` in either returns `ErrNoCheckpoint`.
+Only a root task of a non-batching action may checkpoint: one a worker claimed on its own, or one `Run` runs for a caller. A sync child cannot, as its writes commit with its parent's. A batch cannot either: its members are claimed in other company next time, so a batch has no task of its own to name a checkpointed spawn by when it runs again. `ex.Checkpoint` in either returns `ErrNoCheckpoint`.
 
 ## Submitting tasks
 
