@@ -260,3 +260,70 @@ func TestRecordForRejectsMismatchedPieces(t *testing.T) {
 	_, err = stripe.RecordFor(stripe.Scheme{}, 10, []multihash.Multihash{a})
 	require.Error(t, err)
 }
+
+// A union is a map with exactly one entry. A second entry is refused, known
+// or not, so nothing is dropped on the way in and a record that decodes
+// encodes to the same link.
+func TestUnionsRejectOtherEntryCounts(t *testing.T) {
+	cborKey := func(k string) []byte { return append([]byte{0x60 + byte(len(k))}, k...) }
+	// {"copies": 1}
+	copiesScheme := append(cborKey("copies"), 0x01)
+	copiesScheme = append([]byte{0xa1}, copiesScheme...)
+
+	var record bytes.Buffer
+	valid, err := stripe.RecordFor(stripe.Copies(1), 3, []multihash.Multihash{digestOf(t, "a")})
+	require.NoError(t, err)
+	require.NoError(t, valid.MarshalCBOR(&record))
+	// The bytes after the outer map header: the key and the arm.
+	recordEntry := record.Bytes()[1:]
+
+	cat := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+	knownScheme := cat(cborKey("/stripe/copies/0"), copiesScheme)
+
+	for name, in := range map[string][]byte{
+		"empty":             {0xa0},
+		"known and unknown": cat([]byte{0xa2}, knownScheme, cborKey("/stripe/rs/1"), []byte{0xa0}),
+		"known and null":    cat([]byte{0xa2}, knownScheme, cborKey("/stripe/rs/0"), []byte{0xf6}),
+		"null arm":          cat([]byte{0xa1}, cborKey("/stripe/rs/0"), []byte{0xf6}),
+		"not a map":         {0x80},
+	} {
+		t.Run("scheme cbor "+name, func(t *testing.T) {
+			var out stripe.Scheme
+			require.Error(t, out.UnmarshalCBOR(bytes.NewReader(in)))
+		})
+	}
+
+	for name, in := range map[string]string{
+		"empty":             `{}`,
+		"known and unknown": `{"/stripe/copies/0":{"copies":1},"/stripe/rs/1":{}}`,
+		"known and null":    `{"/stripe/copies/0":{"copies":1},"/stripe/rs/0":null}`,
+		"two unknown":       `{"/stripe/a/0":{},"/stripe/b/0":{}}`,
+		"null arm":          `{"/stripe/rs/0":null}`,
+		"not an object":     `[]`,
+	} {
+		t.Run("scheme json "+name, func(t *testing.T) {
+			var out stripe.Scheme
+			require.Error(t, out.UnmarshalDagJSON(strings.NewReader(in)))
+		})
+	}
+
+	for name, in := range map[string][]byte{
+		"known and unknown": cat([]byte{0xa2}, recordEntry, cborKey("/stripe/rs/1"), []byte{0xa0}),
+		"known and null":    cat([]byte{0xa2}, recordEntry, cborKey("/stripe/rs/0"), []byte{0xf6}),
+		"null arm":          cat([]byte{0xa1}, cborKey("/stripe/copies/0"), []byte{0xf6}),
+		"not a map":         {0x80},
+	} {
+		t.Run("record "+name, func(t *testing.T) {
+			var out stripe.Record
+			require.Error(t, out.UnmarshalCBOR(bytes.NewReader(in)))
+		})
+	}
+
+	// The same entries, one to a map, decode.
+	var s stripe.Scheme
+	require.NoError(t, s.UnmarshalCBOR(bytes.NewReader(cat([]byte{0xa1}, knownScheme))))
+	require.Equal(t, stripe.Copies(1), s)
+	var r stripe.Record
+	require.NoError(t, r.UnmarshalCBOR(bytes.NewReader(cat([]byte{0xa1}, recordEntry))))
+	require.Equal(t, valid, r)
+}

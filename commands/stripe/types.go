@@ -46,7 +46,8 @@ type CopiesScheme struct {
 
 // SchemeUnion is the encoded form of a [Scheme]: a map with one entry, whose
 // key names the scheme and its version. Its generated decoder skips keys it
-// does not know, so use [Scheme], which checks the arms.
+// does not know and accepts any number of entries, so decode with [Scheme],
+// which accepts only a map with exactly one entry.
 type SchemeUnion struct {
 	ReedSolomon *ReedSolomonScheme `cborgen:"/stripe/rs/0,omitempty" dagjsongen:"/stripe/rs/0,omitempty"`
 	Copies      *CopiesScheme      `cborgen:"/stripe/copies/0,omitempty" dagjsongen:"/stripe/copies/0,omitempty"`
@@ -58,8 +59,8 @@ type SchemeUnion struct {
 //
 // A scheme decoded from a key this package does not know has no arm set, and
 // [Scheme.Key] returns "". The executor fails such an invocation with
-// [UnsupportedSchemeErrorName]. Decoding a scheme with more than one arm
-// fails.
+// [UnsupportedSchemeErrorName]. Decoding anything other than a map with
+// exactly one entry fails.
 type Scheme struct {
 	SchemeUnion
 }
@@ -120,8 +121,9 @@ type CopiesStripe struct {
 
 // RecordUnion is the encoded form of a [Record]: a map with one entry, whose
 // key names the scheme and its version. Its generated decoder skips keys it
-// does not know, so a record in a format this package does not know would
-// decode as empty. Use [Record], which fails instead.
+// does not know and accepts any number of entries, so a record in a format
+// this package does not know would decode as empty. Decode with [Record],
+// which accepts only a map whose one entry is an arm this package knows.
 type RecordUnion struct {
 	ReedSolomon *ReedSolomonStripe `cborgen:"/stripe/rs/0,omitempty"`
 	Copies      *CopiesStripe      `cborgen:"/stripe/copies/0,omitempty"`
@@ -132,7 +134,8 @@ type RecordUnion struct {
 // holds nothing that changes after the stripe is complete.
 //
 // A record has exactly one arm set. Encoding any other fails, and so does
-// decoding a block with no arm this package knows, or with more than one.
+// decoding anything other than a map whose one entry is an arm this package
+// knows. A record that decodes therefore encodes to the same link.
 // The record is encoded as DAG-CBOR, and [Record.Link] is S.
 type Record struct {
 	RecordUnion

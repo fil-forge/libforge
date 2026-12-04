@@ -6,14 +6,18 @@ import (
 	"bytes"
 	"io"
 
+	jsg "github.com/alanshaw/dag-json-gen"
+	"github.com/fil-forge/libforge/commands/internal/codec"
 	"github.com/fil-forge/ucantone/errors"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
+	cbg "github.com/whyrusleeping/cbor-gen"
 )
 
 var (
 	errNoArm        = errors.New("InvalidUnion", "union holds no known arm")
 	errManyArms     = errors.New("InvalidUnion", "union holds more than one arm")
+	errEntryCount   = errors.New("InvalidUnion", "union is not a map with exactly one entry")
 	errPieceCount   = errors.New("InvalidRecord", "number of piece digests does not match the scheme")
 	errCopiesDiffer = errors.New("InvalidRecord", "copies do not share one digest")
 )
@@ -61,13 +65,6 @@ func (s Scheme) checkEncode() error {
 	return errManyArms
 }
 
-func (s Scheme) checkDecode() error {
-	if s.arms() > 1 {
-		return errManyArms
-	}
-	return nil
-}
-
 func (s Scheme) MarshalCBOR(w io.Writer) error {
 	if err := s.checkEncode(); err != nil {
 		return err
@@ -76,10 +73,22 @@ func (s Scheme) MarshalCBOR(w io.Writer) error {
 }
 
 func (s *Scheme) UnmarshalCBOR(r io.Reader) error {
-	if err := s.SchemeUnion.UnmarshalCBOR(r); err != nil {
+	*s = Scheme{}
+	cr := cbg.NewCborReader(r)
+	key, err := readCborUnionKey(cr)
+	if err != nil {
 		return err
 	}
-	return s.checkDecode()
+	switch key {
+	case ReedSolomonKey:
+		s.ReedSolomon = new(ReedSolomonScheme)
+		return s.ReedSolomon.UnmarshalCBOR(cr)
+	case CopiesKey:
+		s.Copies = new(CopiesScheme)
+		return s.Copies.UnmarshalCBOR(cr)
+	}
+	// A scheme this package does not know: skip its parameters.
+	return cbg.ScanForLinks(cr, func(cid.Cid) {})
 }
 
 func (s Scheme) MarshalDagJSON(w io.Writer) error {
@@ -90,10 +99,45 @@ func (s Scheme) MarshalDagJSON(w io.Writer) error {
 }
 
 func (s *Scheme) UnmarshalDagJSON(r io.Reader) error {
-	if err := s.SchemeUnion.UnmarshalDagJSON(r); err != nil {
+	*s = Scheme{}
+	jr := jsg.NewDagJsonReader(r)
+	entries := 0
+	err := codec.ReadJSONObject(jr, func(key string) error {
+		if entries++; entries > 1 {
+			return errEntryCount
+		}
+		switch key {
+		case ReedSolomonKey:
+			s.ReedSolomon = new(ReedSolomonScheme)
+			return s.ReedSolomon.UnmarshalDagJSON(jr)
+		case CopiesKey:
+			s.Copies = new(CopiesScheme)
+			return s.Copies.UnmarshalDagJSON(jr)
+		}
+		// A scheme this package does not know: skip its parameters.
+		return jr.DiscardType()
+	})
+	if err != nil {
 		return err
 	}
-	return s.checkDecode()
+	if entries != 1 {
+		return errEntryCount
+	}
+	return nil
+}
+
+// readCborUnionKey reads the header of a keyed union, which must be a map
+// with exactly one entry, and returns the entry's key. The entry's value is
+// left for the caller to read.
+func readCborUnionKey(cr *cbg.CborReader) (string, error) {
+	n, err := codec.ReadCborMapHeader(cr)
+	if err != nil {
+		return "", err
+	}
+	if n != 1 {
+		return "", errEntryCount
+	}
+	return codec.ReadCborString(cr)
 }
 
 // RecordFor returns the record of a complete stripe of size bytes stored with
@@ -160,10 +204,21 @@ func (r Record) MarshalCBOR(w io.Writer) error {
 }
 
 func (r *Record) UnmarshalCBOR(rd io.Reader) error {
-	if err := r.RecordUnion.UnmarshalCBOR(rd); err != nil {
+	*r = Record{}
+	cr := cbg.NewCborReader(rd)
+	key, err := readCborUnionKey(cr)
+	if err != nil {
 		return err
 	}
-	return r.check()
+	switch key {
+	case ReedSolomonKey:
+		r.ReedSolomon = new(ReedSolomonStripe)
+		return r.ReedSolomon.UnmarshalCBOR(cr)
+	case CopiesKey:
+		r.Copies = new(CopiesStripe)
+		return r.Copies.UnmarshalCBOR(cr)
+	}
+	return errNoArm
 }
 
 // Link returns S, the link that identifies the stripe: the CID of the record
