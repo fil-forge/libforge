@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // BatchHandler runs a batch of tasks with the same subject and action, oldest
@@ -476,16 +477,16 @@ func (r *Runner) failOrRetry(ctx context.Context, h *hold, a *action, tasks []Ta
 		return fmt.Errorf("record failure of %s.%s: %w", tasks[0].Queue, tasks[0].Action, err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := lockLease(ctx, tx, h, r.opts.LeaseTTL); err != nil {
-		return err
-	}
 	errs := make([]error, len(tasks))
 	for i := range errs {
 		errs[i] = herr
 	}
+	b := &pgx.Batch{}
+	queueLockLease(b, h, r.opts.LeaseTTL, errLeaseLost)
 	var rec failures
-	if err := rec.record(ctx, tx, h, a, tasks, errs, nil); err != nil {
-		return err
+	rec.queue(b, h, a, tasks, errs, nil)
+	if err := tx.SendBatch(ctx, b).Close(); err != nil {
+		return fmt.Errorf("record failure of %s.%s: %w", tasks[0].Queue, tasks[0].Action, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("record failure of %s.%s: %w", tasks[0].Queue, tasks[0].Action, err)
@@ -502,11 +503,12 @@ type failures struct {
 	errs            map[TaskID]error
 }
 
-// record writes, in tx, each task's failure: a retry when its action's policy
-// allows another attempt, otherwise its final failure. errs holds each task's
-// error, in the order of tasks, and args, when not nil, each task's
-// replacement arguments, nil to keep its own.
-func (f *failures) record(ctx context.Context, tx pgx.Tx, h *hold, a *action, tasks []Task, errs []error, args [][]byte) error {
+// queue queues on b the statement recording each task's failure: a retry
+// when its action's policy allows another attempt, otherwise its final
+// failure. errs holds each task's error, in the order of tasks, and args,
+// when not nil, each task's replacement arguments, nil to keep its own. The
+// batch fails with errNotPending when a task already has an outcome.
+func (f *failures) queue(b *pgx.Batch, h *hold, a *action, tasks []Task, errs []error, args [][]byte) {
 	if f.errs == nil {
 		f.errs = map[TaskID]error{}
 	}
@@ -542,15 +544,13 @@ func (f *failures) record(ctx context.Context, tx pgx.Tx, h *hold, a *action, ta
 			params = append(params, p.delay(t.Attempt+1).Microseconds())
 			f.retried = append(f.retried, t)
 		}
-		tag, err := tx.Exec(ctx, sql, params...)
-		if err != nil {
-			return fmt.Errorf("record failure of %s/%s: %w", t.Queue, t.ID, err)
-		}
-		if tag.RowsAffected() == 0 {
-			return errNotPending
-		}
+		b.Queue(sql, params...).Exec(func(tag pgconn.CommandTag) error {
+			if tag.RowsAffected() == 0 {
+				return errNotPending
+			}
+			return nil
+		})
 	}
-	return nil
 }
 
 // report logs and counts the recorded failures, and wakes the failed tasks'
