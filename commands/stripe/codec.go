@@ -18,6 +18,7 @@ var (
 	errNoArm        = errors.New("InvalidUnion", "union holds no known arm")
 	errManyArms     = errors.New("InvalidUnion", "union holds more than one arm")
 	errEntryCount   = errors.New("InvalidUnion", "union is not a map with exactly one entry")
+	errNotCanonical = errors.New("InvalidRecord", "record is not in its canonical encoding")
 	errPieceCount   = errors.New("InvalidRecord", "number of piece digests does not match the scheme")
 	errCopiesDiffer = errors.New("InvalidRecord", "copies do not share one digest")
 )
@@ -149,7 +150,8 @@ func RecordFor(scheme Scheme, size uint64, pieces []multihash.Multihash) (Record
 		return Record{}, err
 	}
 	if rs := scheme.ReedSolomon; rs != nil {
-		if uint64(len(pieces)) != rs.K+rs.M {
+		// Compared this way round so a huge k + m cannot wrap to a small sum.
+		if n := uint64(len(pieces)); rs.K > n || n-rs.K != rs.M {
 			return Record{}, errPieceCount
 		}
 		digests := make([][]byte, len(pieces))
@@ -203,9 +205,14 @@ func (r Record) MarshalCBOR(w io.Writer) error {
 	return r.RecordUnion.MarshalCBOR(w)
 }
 
+// UnmarshalCBOR decodes a record, and fails unless the bytes read are the
+// record's own encoding: an arm with a missing, repeated or unknown field, or
+// an integer written the long way, would otherwise decode to a record whose
+// link is not the CID of those bytes.
 func (r *Record) UnmarshalCBOR(rd io.Reader) error {
 	*r = Record{}
-	cr := cbg.NewCborReader(rd)
+	var read bytes.Buffer
+	cr := cbg.NewCborReader(io.TeeReader(rd, &read))
 	key, err := readCborUnionKey(cr)
 	if err != nil {
 		return err
@@ -213,12 +220,24 @@ func (r *Record) UnmarshalCBOR(rd io.Reader) error {
 	switch key {
 	case ReedSolomonKey:
 		r.ReedSolomon = new(ReedSolomonStripe)
-		return r.ReedSolomon.UnmarshalCBOR(cr)
+		err = r.ReedSolomon.UnmarshalCBOR(cr)
 	case CopiesKey:
 		r.Copies = new(CopiesStripe)
-		return r.Copies.UnmarshalCBOR(cr)
+		err = r.Copies.UnmarshalCBOR(cr)
+	default:
+		err = errNoArm
 	}
-	return errNoArm
+	if err != nil {
+		return err
+	}
+	var canonical bytes.Buffer
+	if err := r.MarshalCBOR(&canonical); err != nil {
+		return err
+	}
+	if !bytes.Equal(read.Bytes(), canonical.Bytes()) {
+		return errNotCanonical
+	}
+	return nil
 }
 
 // Link returns S, the link that identifies the stripe: the CID of the record

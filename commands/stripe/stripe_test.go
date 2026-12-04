@@ -5,6 +5,7 @@ package stripe_test
 import (
 	"bytes"
 	"encoding/hex"
+	"math"
 	"strings"
 	"testing"
 
@@ -326,4 +327,62 @@ func TestUnionsRejectOtherEntryCounts(t *testing.T) {
 	var r stripe.Record
 	require.NoError(t, r.UnmarshalCBOR(bytes.NewReader(cat([]byte{0xa1}, recordEntry))))
 	require.Equal(t, valid, r)
+}
+
+// A record decodes only from the bytes it encodes to, so its link is always
+// the CID of the block it was read from.
+func TestRecordRejectsNonCanonicalEncoding(t *testing.T) {
+	cborKey := func(k string) []byte { return append([]byte{0x60 + byte(len(k))}, k...) }
+	cat := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+	a := digestOf(t, "a")
+	digest := cat([]byte{0x58, 0x22}, a)
+	rsKey, copiesKey := cborKey("/stripe/rs/0"), cborKey("/stripe/copies/0")
+
+	for name, in := range map[string][]byte{
+		"empty rs arm":     cat([]byte{0xa1}, rsKey, []byte{0xa0}),
+		"empty copies arm": cat([]byte{0xa1}, copiesKey, []byte{0xa0}),
+		"missing field": cat([]byte{0xa1}, copiesKey, []byte{0xa2},
+			cborKey("size"), []byte{0x03}, cborKey("copies"), []byte{0x02}),
+		"unknown field": cat([]byte{0xa1}, copiesKey, []byte{0xa4},
+			cborKey("size"), []byte{0x03}, cborKey("copies"), []byte{0x02},
+			cborKey("digest"), digest, cborKey("extra"), []byte{0x01}),
+		"repeated field": cat([]byte{0xa1}, copiesKey, []byte{0xa4},
+			cborKey("size"), []byte{0x09}, cborKey("size"), []byte{0x03},
+			cborKey("copies"), []byte{0x02}, cborKey("digest"), digest),
+		"fields out of order": cat([]byte{0xa1}, copiesKey, []byte{0xa3},
+			cborKey("copies"), []byte{0x02}, cborKey("size"), []byte{0x03},
+			cborKey("digest"), digest),
+		"long integer": cat([]byte{0xa1}, copiesKey, []byte{0xa3},
+			cborKey("size"), []byte{0x18, 0x03}, cborKey("copies"), []byte{0x02},
+			cborKey("digest"), digest),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out stripe.Record
+			require.Error(t, out.UnmarshalCBOR(bytes.NewReader(in)))
+		})
+	}
+
+	// The canonical form of the same record decodes, and bytes after it are
+	// left unread.
+	canonical := cat([]byte{0xa1}, copiesKey, []byte{0xa3},
+		cborKey("size"), []byte{0x03}, cborKey("copies"), []byte{0x02},
+		cborKey("digest"), digest)
+	rd := bytes.NewReader(cat(canonical, []byte{0xff}))
+	var out stripe.Record
+	require.NoError(t, out.UnmarshalCBOR(rd))
+	require.Equal(t, 1, rd.Len())
+	s, err := out.Link()
+	require.NoError(t, err)
+	sum, err := multihash.Sum(canonical, multihash.SHA2_256, -1)
+	require.NoError(t, err)
+	require.Equal(t, cid.NewCidV1(cid.DagCBOR, sum), s)
+}
+
+// k + m is compared without adding them, so a sum that wraps cannot pass for
+// a small number of pieces.
+func TestRecordForRejectsOverflowingScheme(t *testing.T) {
+	_, err := stripe.RecordFor(stripe.ReedSolomon(math.MaxUint64, 1, 4), 10, nil)
+	require.Error(t, err)
+	_, err = stripe.RecordFor(stripe.ReedSolomon(math.MaxUint64, 2, 4), 10, []multihash.Multihash{digestOf(t, "a")})
+	require.Error(t, err)
 }

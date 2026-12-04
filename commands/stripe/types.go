@@ -134,8 +134,10 @@ type RecordUnion struct {
 // holds nothing that changes after the stripe is complete.
 //
 // A record has exactly one arm set. Encoding any other fails, and so does
-// decoding anything other than a map whose one entry is an arm this package
-// knows. A record that decodes therefore encodes to the same link.
+// decoding anything other than the encoding this package would write for the
+// record: a map whose one entry is an arm this package knows, holding each
+// of the arm's fields once and nothing else. A record that decodes therefore
+// has the link of the bytes it was decoded from.
 // The record is encoded as DAG-CBOR, and [Record.Link] is S.
 type Record struct {
 	RecordUnion
