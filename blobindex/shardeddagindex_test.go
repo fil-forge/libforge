@@ -2,6 +2,7 @@ package blobindex_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"math/rand/v2"
 	"testing"
 
@@ -110,4 +111,32 @@ func TestFromToArchive(t *testing.T) {
 
 		require.Equal(t, buf1.Bytes(), buf2.Bytes())
 	})
+}
+
+// A shard's index holds one slice per block, so a shard of small blocks has
+// many: up to 131072 of them archive and extract, and one more is refused.
+func TestSlicesPerShardLimit(t *testing.T) {
+	const maxSlices = 131072
+
+	shard := testutil.RandomDigest(t)
+	index := blobindex.NewShardedDagIndex(1)
+	setSlice := func(i int) {
+		var n [8]byte
+		binary.BigEndian.PutUint64(n[:], uint64(i))
+		digest, err := multihash.Sum(n[:], multihash.SHA2_256, -1)
+		require.NoError(t, err)
+		index.SetSlice(shard, digest, blobindex.Range{Start: int64(i), End: int64(i)})
+	}
+	for i := range maxSlices {
+		setSlice(i)
+	}
+
+	var buf bytes.Buffer
+	require.NoError(t, index.Archive(&buf))
+	extracted, err := blobindex.Extract(&buf)
+	require.NoError(t, err)
+	require.Equal(t, maxSlices, extracted.Shards().Get(shard).Size())
+
+	setSlice(maxSlices)
+	require.ErrorContains(t, index.Archive(&bytes.Buffer{}), "too long")
 }

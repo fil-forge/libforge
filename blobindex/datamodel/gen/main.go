@@ -8,6 +8,11 @@ import (
 	cbg "github.com/whyrusleeping/cbor-gen"
 )
 
+// maxSlices is the most slices one shard's index holds: one per block in the
+// shard. The generators' default of 8192 is too few for a shard of small
+// blocks.
+const maxSlices = 131072
+
 func main() {
 	mapModels := []any{
 		dm.ShardedDagIndexModel{},
@@ -19,7 +24,11 @@ func main() {
 		dm.BlobIndexModel{},
 	}
 
-	if err := cbg.WriteTupleEncodersToFile("../cbor_gen.tuples.go", "datamodel", tupleModels...); err != nil {
+	// Slices is the only array in the tuple models.
+	cborTuples := cbg.Gen{MaxArrayLength: maxSlices}
+	jsonTuples := jsg.Gen{MaxArrayLength: maxSlices}
+
+	if err := cborTuples.WriteTupleEncodersToFile("../cbor_gen.tuples.go", "datamodel", tupleModels...); err != nil {
 		panic(err)
 	}
 
@@ -27,7 +36,7 @@ func main() {
 		panic(err)
 	}
 
-	if err := jsg.WriteTupleEncodersToFile("../json_gen.tuples.go", "datamodel", tupleModels...); err != nil {
+	if err := jsonTuples.WriteTupleEncodersToFile("../json_gen.tuples.go", "datamodel", tupleModels...); err != nil {
 		panic(err)
 	}
 

@@ -224,7 +224,7 @@ func (t *BlobIndexModel) MarshalDagJSON(w io.Writer) error {
 	}
 
 	// t.Slices ([]datamodel.BlobSliceModel) (slice)
-	if len(t.Slices) > 8192 {
+	if len(t.Slices) > 131072 {
 		return fmt.Errorf("slice value in field t.Slices was too long")
 	}
 
@@ -314,7 +314,7 @@ func (t *BlobIndexModel) UnmarshalDagJSON(r io.Reader) (err error) {
 				}
 
 			} else {
-				for i := 0; i < 8192; i++ {
+				for i := 0; i < 131072; i++ {
 					item := make([]BlobSliceModel, 1)
 
 					if err := item[0].UnmarshalDagJSON(jr); err != nil {
@@ -330,7 +330,7 @@ func (t *BlobIndexModel) UnmarshalDagJSON(r io.Reader) (err error) {
 					if close {
 						break
 					}
-					if i == 8192-1 {
+					if i == 131072-1 {
 						return fmt.Errorf("reading array for field t.Slices: slice too large")
 					}
 				}
