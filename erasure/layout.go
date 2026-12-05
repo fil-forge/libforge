@@ -78,7 +78,7 @@ type Layout struct {
 // if k + m is greater than [MaxSlots] or if k cells are longer than a uint64
 // can count, and with [ErrInvalidSize] if size is 0 or
 // some data piece would be empty. It does not require the cell size to be the
-// one [CellSize] chooses.
+// one [CellSize] chooses, and [Layout.CellSize] returns it as given.
 func NewLayout(size, k, m, cellSize uint64) (Layout, error) {
 	if k < 1 || m < 1 || k > MaxSlots || m > MaxSlots || k+m > MaxSlots {
 		return Layout{}, fmt.Errorf("%w: k = %d, m = %d", ErrInvalidScheme, k, m)
@@ -98,10 +98,6 @@ func NewLayout(size, k, m, cellSize uint64) (Layout, error) {
 	if k > 1 && cellSize > (size-1)/(k-1) {
 		return Layout{}, fmt.Errorf("%w: %d bytes leave a data piece empty with k = %d and %d-byte cells",
 			ErrInvalidSize, size, k, cellSize)
-	}
-	if cellSize > size {
-		// k is 1: a cell longer than the chunk holds no more than the chunk.
-		cellSize = size
 	}
 	return Layout{size: size, k: int(k), m: int(m), cell: cellSize}, nil
 }

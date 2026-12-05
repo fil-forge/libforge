@@ -4,9 +4,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"slices"
 
 	"github.com/klauspost/reedsolomon"
 )
+
+// bufLen returns the length of a buffer of cells cells of cell bytes each, or
+// an error when that is more than a slice can hold.
+func bufLen(cells int, cell uint64) (int, error) {
+	if cell > uint64(math.MaxInt)/uint64(cells) {
+		return 0, fmt.Errorf("erasure: a row of %d cells of %d bytes is too large to hold in memory", cells, cell)
+	}
+	return cells * int(cell), nil
+}
 
 // coder returns the Reed-Solomon coder for the layout's k and m, in the
 // library's default configuration, which is the code the package defines.
@@ -32,7 +43,12 @@ func (l Layout) Encode(src io.Reader, pieces []io.Writer) error {
 	if err != nil {
 		return err
 	}
-	cell := int(min(l.cell, l.size))
+	// The first row has the longest cells.
+	cellLen := l.cellLen(l.k, l.rowBytes(0))
+	if _, err := bufLen(l.Slots(), cellLen); err != nil {
+		return err
+	}
+	cell := int(cellLen)
 	data := make([]byte, l.k*cell)
 	parity := make([]byte, l.m*cell)
 	shards := make([][]byte, l.Slots())
@@ -59,7 +75,13 @@ func (l Layout) Encode(src io.Reader, pieces []io.Writer) error {
 			return fmt.Errorf("erasure: coding row %d: %w", row, err)
 		}
 		for slot, w := range pieces {
-			if _, err := w.Write(shards[slot][:l.cellLen(slot, n)]); err != nil {
+			// A data piece may have no bytes in a short last row. Nothing is
+			// written for it: its writer has had the whole piece already.
+			real := l.cellLen(slot, n)
+			if real == 0 {
+				continue
+			}
+			if _, err := w.Write(shards[slot][:real]); err != nil {
 				return fmt.Errorf("erasure: writing slot %d: %w", slot, err)
 			}
 		}
@@ -128,7 +150,8 @@ func (r *rangeReader) Read(p []byte) (int, error) {
 // read covers, and repair, where the rows are the whole stripe.
 //
 // have maps a slot to a reader of that piece's [Layout.RowRange] for the
-// rows, and needs at least k slots. want maps a slot to the writer that
+// rows, and needs at least k slots. Given more, Rebuild reads the k lowest
+// slots and leaves the rest unread. want maps a slot to the writer that
 // receives its row range. A slot cannot be in both. Rebuild holds one row in
 // memory at a time.
 //
@@ -157,13 +180,28 @@ func (l Layout) Rebuild(first, last uint64, have map[int]io.Reader, want map[int
 		}
 		required[slot] = true
 	}
+	// k pieces are enough, so only the k lowest slots are read: data pieces
+	// before parity, which leaves the least to compute.
+	sources := make([]int, 0, len(have))
+	for slot := range have {
+		sources = append(sources, slot)
+	}
+	slices.Sort(sources)
+	sources = sources[:l.k]
+
 	enc, err := l.coder()
 	if err != nil {
 		return err
 	}
-	cell := int(min(l.cell, l.size))
 	// One cell for each piece read and each piece made, reused for every row.
-	buf := make([]byte, (len(have)+len(want))*cell)
+	// The first of the rows has the longest cells.
+	cellLen := l.cellLen(l.k, l.rowBytes(first))
+	bufSize, err := bufLen(len(sources)+len(want), cellLen)
+	if err != nil {
+		return err
+	}
+	cell := int(cellLen)
+	buf := make([]byte, bufSize)
 	shards := make([][]byte, l.Slots())
 
 	for row := first; row <= last; row++ {
@@ -171,7 +209,8 @@ func (l Layout) Rebuild(first, last uint64, have map[int]io.Reader, want map[int
 		plen := int(l.cellLen(l.k, n))
 		clear(shards)
 		next := 0
-		for slot, src := range have {
+		for _, slot := range sources {
+			src := have[slot]
 			shard := buf[next*cell : next*cell+plen]
 			next++
 			real := l.cellLen(slot, n)
@@ -194,7 +233,11 @@ func (l Layout) Rebuild(first, last uint64, have map[int]io.Reader, want map[int
 			return fmt.Errorf("erasure: rebuilding row %d: %w", row, err)
 		}
 		for slot, w := range want {
-			if _, err := w.Write(shards[slot][:l.cellLen(slot, n)]); err != nil {
+			real := l.cellLen(slot, n)
+			if real == 0 {
+				continue
+			}
+			if _, err := w.Write(shards[slot][:real]); err != nil {
 				return fmt.Errorf("erasure: writing slot %d: %w", slot, err)
 			}
 		}

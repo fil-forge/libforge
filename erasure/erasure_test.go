@@ -57,6 +57,7 @@ var shapes = []shape{
 	{size: 1000, k: 2, m: 1, cell: 64},
 	{size: 4097, k: 8, m: 4, cell: 128},
 	{size: 300, k: 3, m: 3, cell: 100},
+	{size: 7, k: 1, m: 1, cell: 8},
 }
 
 func layoutOf(t *testing.T, s shape) erasure.Layout {
@@ -311,6 +312,117 @@ func TestRebuildEveryPiece(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A parity piece is rebuilt while a data piece is missing and not asked for.
+func TestRebuildParityWithADataPieceMissing(t *testing.T) {
+	for _, s := range shapes {
+		t.Run(s.String(), func(t *testing.T) {
+			l := layoutOf(t, s)
+			pieces := encode(t, l, chunkOf(int(s.size), 10))
+			if s.m < 2 {
+				t.Skip("needs a second parity piece to rebuild from")
+			}
+			// Data piece 0 and the last parity piece are gone. Only the
+			// parity piece is wanted.
+			parity := l.Slots() - 1
+			have := map[int]io.Reader{}
+			for slot := 1; slot < parity; slot++ {
+				have[slot] = bytes.NewReader(pieces[slot])
+			}
+			var out bytes.Buffer
+			require.NoError(t, l.Rebuild(0, l.Rows()-1, have, map[int]io.Writer{parity: &out}))
+			require.Equal(t, pieces[parity], out.Bytes())
+		})
+	}
+}
+
+// Given more than k pieces, Rebuild reads the k lowest slots and no others.
+func TestRebuildReadsOnlyKPieces(t *testing.T) {
+	for _, s := range shapes {
+		t.Run(s.String(), func(t *testing.T) {
+			l := layoutOf(t, s)
+			pieces := encode(t, l, chunkOf(int(s.size), 11))
+			if s.m < 2 {
+				t.Skip("needs a spare piece beyond the k read")
+			}
+			// Every piece but data piece 0 is given: k + m - 1 of them.
+			have := map[int]io.Reader{}
+			readers := map[int]*bytes.Reader{}
+			for slot := 1; slot < l.Slots(); slot++ {
+				readers[slot] = bytes.NewReader(pieces[slot])
+				have[slot] = readers[slot]
+			}
+			var out bytes.Buffer
+			require.NoError(t, l.Rebuild(0, l.Rows()-1, have, map[int]io.Writer{0: &out}))
+			require.Equal(t, pieces[0], out.Bytes())
+			for slot, r := range readers {
+				if slot <= int(s.k) {
+					require.Zero(t, r.Len(), "slot %d is read to the end", slot)
+				} else {
+					require.Equal(t, len(pieces[slot]), r.Len(), "slot %d is left unread", slot)
+				}
+			}
+		})
+	}
+}
+
+// A data piece with no bytes in a short last row gets no write for that row,
+// so a writer that has been closed after its last byte is left alone.
+func TestNoEmptyWrites(t *testing.T) {
+	// The last row holds one byte, in data piece 0.
+	l := layoutOf(t, shape{size: 33, k: 4, m: 2, cell: 4})
+	chunk := chunkOf(33, 12)
+	bufs := make([]bytes.Buffer, l.Slots())
+	writers := make([]io.Writer, l.Slots())
+	for i := range bufs {
+		writers[i] = noEmptyWrites{&bufs[i]}
+	}
+	require.NoError(t, l.Encode(bytes.NewReader(chunk), writers))
+
+	have := map[int]io.Reader{}
+	for _, slot := range []int{0, 2, 4, 5} {
+		have[slot] = bytes.NewReader(bufs[slot].Bytes())
+	}
+	var one, three bytes.Buffer
+	want := map[int]io.Writer{1: noEmptyWrites{&one}, 3: noEmptyWrites{&three}}
+	require.NoError(t, l.Rebuild(0, l.Rows()-1, have, want))
+	require.Equal(t, bufs[1].Bytes(), one.Bytes())
+	require.Equal(t, bufs[3].Bytes(), three.Bytes())
+}
+
+type noEmptyWrites struct{ w io.Writer }
+
+func (n noEmptyWrites) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, errors.New("empty write")
+	}
+	return n.w.Write(p)
+}
+
+// A layout whose rows are too long to hold in memory is refused before any
+// buffer is made.
+func TestRowsTooLargeForMemory(t *testing.T) {
+	// Two rows: one of 2^63 bytes and one of a single byte.
+	l := layoutOf(t, shape{size: 1<<63 + 1, k: 2, m: 1, cell: 1 << 62})
+	discard := []io.Writer{io.Discard, io.Discard, io.Discard}
+	require.Error(t, l.Encode(bytes.NewReader(nil), discard))
+
+	have := map[int]io.Reader{1: bytes.NewReader(nil), 2: bytes.NewReader(nil)}
+	require.Error(t, l.Rebuild(0, 0, have, map[int]io.Writer{0: io.Discard}))
+
+	l = layoutOf(t, shape{size: 1 << 63, k: 2, m: 1, cell: 1 << 62})
+	require.Error(t, l.Encode(bytes.NewReader(nil), discard))
+}
+
+// A cell longer than the chunk, which only k = 1 allows, is kept as given, so
+// a record made from the layout names the scheme's cell size.
+func TestCellSizeIsKeptAsGiven(t *testing.T) {
+	l := layoutOf(t, shape{size: 7, k: 1, m: 1, cell: 8})
+	require.Equal(t, uint64(8), l.CellSize())
+	require.Equal(t, uint64(1), l.Rows())
+	require.Equal(t, uint64(7), l.PieceSize(0))
+	require.Equal(t, uint64(7), l.PieceSize(1))
 }
 
 // A read with a data piece missing rebuilds only the rows the range covers,
