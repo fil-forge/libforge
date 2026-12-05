@@ -19,6 +19,10 @@ type PutOK = commands.Unit
 // InvalidCandidates. A change applies to writes routed after it takes effect;
 // in-flight writes MAY be routed using the previous set.
 //
+// A policy that sets a level MUST give every candidate a path with an entry
+// at that index; otherwise the invocation fails with InvalidPath. A policy
+// without a level stores no stripes, and its candidates need no path.
+//
 // The receipt carries no payload (Unit).
 var Put = binding.Bind[*PutArguments, *PutOK](command.MustParse("/routing/put"))
 
@@ -26,3 +30,7 @@ var Put = binding.Bind[*PutArguments, *PutOK](command.MustParse("/routing/put"))
 // carries an empty candidate set or a candidate that is not a registered
 // storage node.
 const InvalidCandidatesErrorName = "InvalidCandidates"
+
+// InvalidPathErrorName is the stable receipt-failure name when a put sets a
+// level and a candidate has no path, or a path with no entry at that index.
+const InvalidPathErrorName = "InvalidPath"
