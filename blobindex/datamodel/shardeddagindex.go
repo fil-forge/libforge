@@ -5,6 +5,12 @@ import (
 	"github.com/multiformats/go-multihash"
 )
 
+// MaxSlices is the most slices a BlobIndexModel encodes or decodes: one per
+// block in the shard, so also the most blocks a shard can hold and still be
+// indexed. The generators' default of 8192 is too few for a shard of small
+// blocks.
+const MaxSlices = 131072
+
 // ShardedDagIndexModel is the golang structure for encoding sharded DAG index header blocks
 type ShardedDagIndexModel struct {
 	DagO_1 *ShardedDagIndexModel_0_1 `cborgen:"index/sharded/dag@0.1,omitempty" dagjsongen:"index/sharded/dag@0.1,omitempty"`

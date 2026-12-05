@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/fil-forge/libforge/blobindex"
+	"github.com/fil-forge/libforge/blobindex/datamodel"
 	"github.com/fil-forge/libforge/testutil"
 	"github.com/ipfs/go-cid"
 	multihash "github.com/multiformats/go-multihash"
@@ -114,9 +115,9 @@ func TestFromToArchive(t *testing.T) {
 }
 
 // A shard's index holds one slice per block, so a shard of small blocks has
-// many: up to 131072 of them archive and extract, and one more is refused.
+// many: up to MaxSlices of them archive and extract, and one more is refused.
 func TestSlicesPerShardLimit(t *testing.T) {
-	const maxSlices = 131072
+	const maxSlices = datamodel.MaxSlices
 
 	shard := testutil.RandomDigest(t)
 	index := blobindex.NewShardedDagIndex(1)
