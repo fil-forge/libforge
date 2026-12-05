@@ -19,11 +19,7 @@ func main() {
 		dm.BlobIndexModel{},
 	}
 
-	// Slices is the only array in the tuple models.
-	cborTuples := cbg.Gen{MaxArrayLength: dm.MaxSlices}
-	jsonTuples := jsg.Gen{MaxArrayLength: dm.MaxSlices}
-
-	if err := cborTuples.WriteTupleEncodersToFile("../cbor_gen.tuples.go", "datamodel", tupleModels...); err != nil {
+	if err := cbg.WriteTupleEncodersToFile("../cbor_gen.tuples.go", "datamodel", tupleModels...); err != nil {
 		panic(err)
 	}
 
@@ -31,7 +27,7 @@ func main() {
 		panic(err)
 	}
 
-	if err := jsonTuples.WriteTupleEncodersToFile("../json_gen.tuples.go", "datamodel", tupleModels...); err != nil {
+	if err := jsg.WriteTupleEncodersToFile("../json_gen.tuples.go", "datamodel", tupleModels...); err != nil {
 		panic(err)
 	}
 
