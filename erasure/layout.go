@@ -25,6 +25,7 @@ package erasure
 import (
 	"errors"
 	"fmt"
+	"math"
 )
 
 // DefaultCellCap is the largest cell [CellSize] chooses by default, 1 MiB.
@@ -73,8 +74,9 @@ type Layout struct {
 // NewLayout returns the layout of a stripe chunk of size bytes coded into k
 // data pieces and m parity pieces with the given cell size.
 //
-// It fails with [ErrInvalidScheme] if k, m or the cell size is less than 1 or
-// k + m is greater than [MaxSlots], and with [ErrInvalidSize] if size is 0 or
+// It fails with [ErrInvalidScheme] if k, m or the cell size is less than 1,
+// if k + m is greater than [MaxSlots] or if k cells are longer than a uint64
+// can count, and with [ErrInvalidSize] if size is 0 or
 // some data piece would be empty. It does not require the cell size to be the
 // one [CellSize] chooses.
 func NewLayout(size, k, m, cellSize uint64) (Layout, error) {
@@ -83,6 +85,10 @@ func NewLayout(size, k, m, cellSize uint64) (Layout, error) {
 	}
 	if cellSize < 1 {
 		return Layout{}, fmt.Errorf("%w: cell size is 0", ErrInvalidScheme)
+	}
+	// A row of k cells must have a length a uint64 can hold.
+	if cellSize > math.MaxUint64/k {
+		return Layout{}, fmt.Errorf("%w: a row of %d cells of %d bytes is too long", ErrInvalidScheme, k, cellSize)
 	}
 	if size == 0 {
 		return Layout{}, fmt.Errorf("%w: stripe chunk is empty", ErrInvalidSize)
@@ -211,7 +217,13 @@ func (l Layout) RowRange(slot int, first, last uint64) (Range, error) {
 		return Range{}, fmt.Errorf("erasure: rows %d to %d are outside a stripe of %d rows", first, last, l.Rows())
 	}
 	start := l.before(slot, first*l.rowSize())
-	end := l.before(slot, min((last+1)*l.rowSize(), l.size))
+	// The last row ends at the end of the chunk. The end of a full last row
+	// may be past what a uint64 can hold, so it is never multiplied out.
+	chunkEnd := l.size
+	if last < l.Rows()-1 {
+		chunkEnd = (last + 1) * l.rowSize()
+	}
+	end := l.before(slot, chunkEnd)
 	return Range{Offset: start, Length: end - start}, nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"testing"
 
@@ -104,11 +105,12 @@ func TestNewLayoutRejectsInvalidInput(t *testing.T) {
 		"too many slots":    {shape{size: 1000, k: 200, m: 57, cell: 1}, erasure.ErrInvalidScheme},
 		"huge k":            {shape{size: 1000, k: 1 << 63, m: 1 << 63, cell: 1}, erasure.ErrInvalidScheme},
 		"cell is 0":         {shape{size: 10, k: 2, m: 1, cell: 0}, erasure.ErrInvalidScheme},
+		"row too long":      {shape{size: math.MaxUint64, k: 2, m: 1, cell: 1 << 63}, erasure.ErrInvalidScheme},
 		"empty":             {shape{size: 0, k: 2, m: 1, cell: 1}, erasure.ErrInvalidSize},
 		"9 bytes for 8":     {shape{size: 9, k: 8, m: 4, cell: 2}, erasure.ErrInvalidSize},
 		"49 bytes for 8":    {shape{size: 49, k: 8, m: 4, cell: 7}, erasure.ErrInvalidSize},
 		"7 bytes for 8":     {shape{size: 7, k: 8, m: 4, cell: 1}, erasure.ErrInvalidSize},
-		"cell past the end": {shape{size: 10, k: 2, m: 1, cell: 1 << 63}, erasure.ErrInvalidSize},
+		"cell past the end": {shape{size: 10, k: 2, m: 1, cell: 1 << 62}, erasure.ErrInvalidSize},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := erasure.NewLayout(tc.s.size, tc.s.k, tc.s.m, tc.s.cell)
@@ -435,5 +437,49 @@ func BenchmarkEncode(b *testing.B) {
 		if err := l.Encode(bytes.NewReader(chunk), ws); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// The arithmetic holds at the largest sizes a uint64 can name: the end of the
+// last row is the end of the chunk, and is never multiplied out.
+func TestLayoutAtTheLargestSizes(t *testing.T) {
+	const half = uint64(1) << 63
+
+	// Rows of 2 bytes, all full but the last, which holds one byte.
+	l := layoutOf(t, shape{size: math.MaxUint64, k: 2, m: 1, cell: 1})
+	require.Equal(t, half, l.Rows())
+	require.Equal(t, half, l.PieceSize(0))
+	require.Equal(t, half-1, l.PieceSize(1))
+	require.Equal(t, half, l.PieceSize(2))
+
+	last := l.Rows() - 1
+	for slot, want := range []erasure.Range{
+		{Offset: 0, Length: half},
+		{Offset: 0, Length: half - 1},
+		{Offset: 0, Length: half},
+	} {
+		got, err := l.RowRange(slot, 0, last)
+		require.NoError(t, err)
+		require.Equal(t, want, got, "slot %d", slot)
+	}
+	got, err := l.RowRange(1, last, last)
+	require.NoError(t, err)
+	require.Equal(t, erasure.Range{Offset: half - 1, Length: 0}, got)
+
+	first, lastOf, err := l.RowsOf(0, math.MaxUint64)
+	require.NoError(t, err)
+	require.Equal(t, [2]uint64{0, last}, [2]uint64{first, lastOf})
+	dr, err := l.DataRanges(0, math.MaxUint64)
+	require.NoError(t, err)
+	require.Equal(t, []erasure.Range{{Offset: 0, Length: half}, {Offset: 0, Length: half - 1}}, dr)
+
+	// One row as long as a uint64 can count.
+	l = layoutOf(t, shape{size: math.MaxUint64, k: 3, m: 1, cell: math.MaxUint64 / 3})
+	require.Equal(t, uint64(1), l.Rows())
+	for slot := 0; slot < 4; slot++ {
+		require.Equal(t, uint64(math.MaxUint64/3), l.PieceSize(slot))
+		got, err := l.RowRange(slot, 0, 0)
+		require.NoError(t, err)
+		require.Equal(t, erasure.Range{Offset: 0, Length: math.MaxUint64 / 3}, got)
 	}
 }
