@@ -10,6 +10,19 @@ import (
 	"github.com/klauspost/reedsolomon"
 )
 
+// SlotError is a failure to read or write the piece in one slot. A reader or
+// writer of this package returns it, wrapping the error the piece's own
+// reader or writer gave, so a caller can tell which piece failed and carry on
+// without it.
+type SlotError struct {
+	Slot int
+	Err  error
+}
+
+func (e *SlotError) Error() string { return fmt.Sprintf("erasure: slot %d: %v", e.Slot, e.Err) }
+
+func (e *SlotError) Unwrap() error { return e.Err }
+
 // bufLen returns the length of a buffer of cells cells of cell bytes each, or
 // an error when that is more than a slice can hold.
 func bufLen(cells int, cell uint64) (int, error) {
@@ -97,7 +110,7 @@ func (l Layout) Encode(src io.Reader, pieces []io.Writer) error {
 				continue
 			}
 			if _, err := w.Write(shards[slot][:real]); err != nil {
-				return fmt.Errorf("erasure: writing slot %d: %w", slot, err)
+				return &SlotError{Slot: slot, Err: fmt.Errorf("writing: %w", err)}
 			}
 		}
 	}
@@ -154,7 +167,7 @@ func (r *rangeReader) Read(p []byte) (int, error) {
 		if errors.Is(err, io.EOF) {
 			err = io.ErrUnexpectedEOF
 		}
-		return n, fmt.Errorf("erasure: reading slot %d: %w", slot, err)
+		return n, &SlotError{Slot: slot, Err: fmt.Errorf("reading: %w", err)}
 	}
 	return n, nil
 }
@@ -236,7 +249,7 @@ func (l Layout) Rebuild(first, last uint64, have map[int]io.Reader, want map[int
 			next++
 			real := l.cellLen(slot, n)
 			if err := readFull(src, shard[:real]); err != nil {
-				return fmt.Errorf("erasure: reading row %d of slot %d: %w", row, slot, err)
+				return &SlotError{Slot: slot, Err: fmt.Errorf("reading row %d: %w", row, err)}
 			}
 			// A short data cell is coded with zeros after its last byte.
 			clear(shard[real:])
@@ -256,7 +269,7 @@ func (l Layout) Rebuild(first, last uint64, have map[int]io.Reader, want map[int
 				continue
 			}
 			if _, err := want[slot].Write(shards[slot][:real]); err != nil {
-				return fmt.Errorf("erasure: writing slot %d: %w", slot, err)
+				return &SlotError{Slot: slot, Err: fmt.Errorf("writing: %w", err)}
 			}
 		}
 	}
