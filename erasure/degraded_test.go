@@ -258,6 +258,12 @@ func TestNilReaders(t *testing.T) {
 	have[3] = nil
 	requireSlot(l.Rebuild(0, l.Rows()-1, have, map[int]io.Writer{2: io.Discard}), 3)
 
+	readers := []io.Reader{bytes.NewReader(pieces[0]), bytes.NewReader(pieces[1]), nil, bytes.NewReader(pieces[3])}
+	r, err = l.NewRangeReader(0, 33, readers)
+	require.NoError(t, err)
+	_, err = io.ReadAll(r)
+	requireSlot(err, 2)
+
 	// Only the last row is read: data pieces 1 and 3 have no bytes in it.
 	rows = asReaders(rowReaders(t, l, pieces, 32, 1, []int{0, 4}))
 	rows[1], rows[3] = nil, nil

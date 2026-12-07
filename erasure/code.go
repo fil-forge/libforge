@@ -187,7 +187,7 @@ func (r *rangeReader) Read(p []byte) (int, error) {
 	want := min(r.l.cell-inRow%r.l.cell, r.end-r.pos, uint64(len(p)))
 	src := r.pieces[slot]
 	if src == nil {
-		return 0, fmt.Errorf("erasure: no reader for slot %d", slot)
+		return 0, slotError(slot, errNoReader)
 	}
 	n, err := src.Read(p[:want])
 	r.pos += uint64(n)
