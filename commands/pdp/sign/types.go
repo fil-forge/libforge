@@ -16,6 +16,9 @@
 //
 //   - `common.Address` (20 bytes) and `common.Hash` (32 bytes) are plain
 //     `[]byte`; length validation is left to the caller.
+//
+//   - [StorageTermsID] is a 32-byte CBOR byte string, and a byte string of
+//     any other length fails to decode.
 package sign
 
 import (
@@ -55,7 +58,10 @@ type PieceProofs struct {
 // StorageTermsID is an FWSS storage terms ID, a bytes32 on chain. Value is
 // a fixed-size array, so an ID with leading zero bytes or an all-zero ID
 // keeps all 32 bytes. On the wire it is a 32-byte CBOR byte string, and a
-// byte string of any other length fails to decode.
+// byte string of any other length fails to decode. The package generates no
+// dag-json codec, so the dagjsongen tag on DataSetCreateArguments has no
+// effect; if dag-json is ever generated here, StorageTermsID needs its own
+// hand-written dag-json codec that writes a 32-byte bytes node.
 type StorageTermsID struct {
 	Value [32]byte
 }
