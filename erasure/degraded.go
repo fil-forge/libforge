@@ -15,7 +15,8 @@ import (
 // rows maps a slot to a reader of that piece's [Layout.RowRange] for the rows
 // [Layout.RowsOf] gives for the range. It needs at least k slots, of data
 // pieces, parity pieces or both. Given more, the reader uses the k lowest
-// slots and leaves the rest unread. An empty range needs no readers.
+// slots and leaves the rest unread. A slot whose row range is empty may have
+// a nil reader, and an empty range needs no readers.
 //
 // The pieces are trusted, as they are by [Layout.Rebuild]: a wrong byte in
 // one gives wrong bytes out, with no error. A piece that fails to read gives
@@ -141,7 +142,7 @@ func (r *degradedReader) load(row uint64) error {
 		shard := r.buf[start : start+plen]
 		real := l.cellLen(slot, n)
 		if err := readFull(r.pieces[slot], shard[:real]); err != nil {
-			return &SlotError{Slot: slot, Err: fmt.Errorf("reading row %d: %w", row, err)}
+			return slotError(slot, fmt.Errorf("reading row %d: %w", row, err))
 		}
 		// A short data cell is coded with zeros after its last byte.
 		clear(shard[real:])

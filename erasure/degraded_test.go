@@ -167,6 +167,64 @@ func TestSlotError(t *testing.T) {
 	require.Equal(t, 3, se.Slot)
 }
 
+// When Rebuild feeds a range reader through a pipe and one of its pieces
+// fails, the error names that piece.
+func TestSlotErrorThroughAPipe(t *testing.T) {
+	l := layoutOf(t, shape{size: 38, k: 4, m: 2, cell: 4})
+	pieces := encode(t, l, chunkOf(38, 25))
+	boom := errors.New("boom")
+
+	have := asReaders(rowReaders(t, l, pieces, 0, 38, []int{1, 2, 3, 4}))
+	have[4] = &errWithLastBytes{r: bytes.NewReader(pieces[4]), err: boom}
+	pr, pw := io.Pipe()
+	go func() {
+		pw.CloseWithError(l.Rebuild(0, l.Rows()-1, have, map[int]io.Writer{0: pw}))
+	}()
+	readers := []io.Reader{pr, bytes.NewReader(pieces[1]), bytes.NewReader(pieces[2]), bytes.NewReader(pieces[3])}
+	r, err := l.NewRangeReader(0, 38, readers)
+	require.NoError(t, err)
+	_, err = io.ReadAll(r)
+	var se *erasure.SlotError
+	require.ErrorAs(t, err, &se)
+	require.Equal(t, 4, se.Slot)
+	require.ErrorIs(t, err, boom)
+}
+
+// A slot given with no reader is an error once its bytes are needed, and is
+// fine when its row range is empty.
+func TestNilReaders(t *testing.T) {
+	// The last row holds one byte, in data piece 0.
+	l := layoutOf(t, shape{size: 33, k: 4, m: 2, cell: 4})
+	chunk := chunkOf(33, 26)
+	pieces := encode(t, l, chunk)
+	requireSlot := func(err error, slot int) {
+		t.Helper()
+		var se *erasure.SlotError
+		require.ErrorAs(t, err, &se)
+		require.Equal(t, slot, se.Slot)
+	}
+
+	rows := asReaders(rowReaders(t, l, pieces, 0, 33, []int{0, 1, 3, 4}))
+	rows[1] = nil
+	r, err := l.NewDegradedRangeReader(0, 33, rows)
+	require.NoError(t, err)
+	_, err = io.ReadAll(r)
+	requireSlot(err, 1)
+
+	have := asReaders(rowReaders(t, l, pieces, 0, 33, []int{0, 1, 3, 4}))
+	have[3] = nil
+	requireSlot(l.Rebuild(0, l.Rows()-1, have, map[int]io.Writer{2: io.Discard}), 3)
+
+	// Only the last row is read: data pieces 1 and 3 have no bytes in it.
+	rows = asReaders(rowReaders(t, l, pieces, 32, 1, []int{0, 4}))
+	rows[1], rows[3] = nil, nil
+	r, err = l.NewDegradedRangeReader(32, 1, rows)
+	require.NoError(t, err)
+	got, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.Equal(t, chunk[32:], got)
+}
+
 // A range in rows too long to hold in memory is refused before any buffer is
 // made.
 func TestDegradedRangeReadRowsTooLargeForMemory(t *testing.T) {

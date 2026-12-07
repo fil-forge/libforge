@@ -112,13 +112,15 @@ Each piece is fetched once. The row ranges can be up to one cell longer at each 
 
 ## Finding the piece that failed
 
-When a piece's reader or writer fails, the error is a `*SlotError` that names the slot and wraps the cause. A consumer can drop that piece and read the rest of the range from the others.
+When a piece's reader or writer fails, the error is a `*SlotError` that names the slot and wraps the cause. A consumer can drop that piece and read again from the others.
+
+How much to read again depends on the cause. After a network failure the bytes already read are as good as any, and the rest of the range is enough. After a failed digest check, bytes already read from that piece may be wrong: keep only what has been checked some other way, such as against an authentication tag, and read everything else again.
 
 ```go
 var slotErr *erasure.SlotError
 if errors.As(err, &slotErr) {
-	// Bytes read so far are good. Read the range that is left with
-	// NewDegradedRangeReader, from k pieces other than slotErr.Slot.
+	// Read what is still needed with NewDegradedRangeReader, from k pieces
+	// other than slotErr.Slot.
 	fmt.Printf("piece %d failed: %v\n", slotErr.Slot, slotErr.Err)
 }
 ```

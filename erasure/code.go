@@ -14,6 +14,11 @@ import (
 // writer of this package returns it, wrapping the error the piece's own
 // reader or writer gave, so a caller can tell which piece failed and carry on
 // without it.
+//
+// An error that already holds a SlotError is passed on as it is. When
+// [Layout.Rebuild] feeds a range reader through a pipe and one of its pieces
+// fails, the error names the piece that failed, whichever slot the range
+// reader was reading.
 type SlotError struct {
 	Slot int
 	Err  error
@@ -22,6 +27,18 @@ type SlotError struct {
 func (e *SlotError) Error() string { return fmt.Sprintf("erasure: slot %d: %v", e.Slot, e.Err) }
 
 func (e *SlotError) Unwrap() error { return e.Err }
+
+// slotError returns err as a failure of the piece in slot, unless err already
+// names the slot that failed.
+func slotError(slot int, err error) error {
+	var se *SlotError
+	if errors.As(err, &se) {
+		return err
+	}
+	return &SlotError{Slot: slot, Err: err}
+}
+
+var errNoReader = errors.New("no reader")
 
 // bufLen returns the length of a buffer of cells cells of cell bytes each, or
 // an error when that is more than a slice can hold.
@@ -34,8 +51,12 @@ func bufLen(cells int, cell uint64) (int, error) {
 
 // readFull fills buf from r. Unlike [io.ReadFull] it keeps an error that
 // arrives with the last bytes, as a reader that checks a digest may give one.
-// A reader that ends before buf is full gives [io.ErrUnexpectedEOF].
+// A reader that ends before buf is full gives [io.ErrUnexpectedEOF]. A nil
+// reader is an error unless buf is empty.
 func readFull(r io.Reader, buf []byte) error {
+	if r == nil && len(buf) > 0 {
+		return errNoReader
+	}
 	for n := 0; n < len(buf); {
 		m, err := r.Read(buf[n:])
 		n += m
@@ -110,7 +131,7 @@ func (l Layout) Encode(src io.Reader, pieces []io.Writer) error {
 				continue
 			}
 			if _, err := w.Write(shards[slot][:real]); err != nil {
-				return &SlotError{Slot: slot, Err: fmt.Errorf("writing: %w", err)}
+				return slotError(slot, fmt.Errorf("writing: %w", err))
 			}
 		}
 	}
@@ -167,7 +188,7 @@ func (r *rangeReader) Read(p []byte) (int, error) {
 		if errors.Is(err, io.EOF) {
 			err = io.ErrUnexpectedEOF
 		}
-		return n, &SlotError{Slot: slot, Err: fmt.Errorf("reading: %w", err)}
+		return n, slotError(slot, fmt.Errorf("reading: %w", err))
 	}
 	return n, nil
 }
@@ -249,7 +270,7 @@ func (l Layout) Rebuild(first, last uint64, have map[int]io.Reader, want map[int
 			next++
 			real := l.cellLen(slot, n)
 			if err := readFull(src, shard[:real]); err != nil {
-				return &SlotError{Slot: slot, Err: fmt.Errorf("reading row %d: %w", row, err)}
+				return slotError(slot, fmt.Errorf("reading row %d: %w", row, err))
 			}
 			// A short data cell is coded with zeros after its last byte.
 			clear(shard[real:])
@@ -269,7 +290,7 @@ func (l Layout) Rebuild(first, last uint64, have map[int]io.Reader, want map[int
 				continue
 			}
 			if _, err := want[slot].Write(shards[slot][:real]); err != nil {
-				return &SlotError{Slot: slot, Err: fmt.Errorf("writing: %w", err)}
+				return slotError(slot, fmt.Errorf("writing: %w", err))
 			}
 		}
 	}
