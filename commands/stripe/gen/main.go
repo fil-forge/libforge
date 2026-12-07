@@ -31,6 +31,8 @@ func main() {
 		stripe.SchemeUnion{},
 		stripe.AddArguments{},
 		stripe.AddOK{},
+		stripe.AcceptArguments{},
+		stripe.AcceptOK{},
 		stripe.RemoveArguments{},
 	}
 	// The record is only ever DAG-CBOR, so it has no DAG-JSON codec.

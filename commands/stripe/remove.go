@@ -22,5 +22,6 @@ type RemoveOK = commands.Unit
 // holds no such stripe. The receipt carries no payload (Unit).
 //
 // A stripe that never completed has no record, so it cannot be removed with
-// this command. The service removes it when its allocations expire.
+// this command. Its [Accept] task fails, and the service drops what was
+// allocated for it.
 var Remove = binding.Bind[*RemoveArguments, *RemoveOK](command.MustParse("/stripe/remove"))

@@ -7,11 +7,14 @@
 // pieces, and copies stores the whole of it c times. Each piece is a blob on
 // its node, added without a digest known in advance.
 //
-// A complete stripe is described by its [Record], and identified by the
-// record's link, S.
+// A client stores a stripe with [Add], sends each piece to its node, and
+// learns what became of the stripe from the receipt of the [Accept] task the
+// add promises. A complete stripe is described by its [Record], and
+// identified by the record's link, S.
 package stripe
 
 import (
+	"github.com/fil-forge/ucantone/did"
 	"github.com/fil-forge/ucantone/ucan/promise"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
@@ -79,9 +82,27 @@ type AddArguments struct {
 
 // AddOK is the success result of the `/stripe/add` command.
 type AddOK struct {
-	// Site holds a promise of each slot's `/blob/accept` task result, in slot
-	// order. Each result contains a location claim for the slot's piece.
-	Site []promise.AwaitOK `cborgen:"site" dagjsongen:"site"`
+	// Site is a promise of the `/stripe/accept` task result, which holds the
+	// stripe's link and a location claim for each piece.
+	Site promise.AwaitOK `cborgen:"site" dagjsongen:"site"`
+}
+
+// AcceptArguments are the arguments to the `/stripe/accept` command.
+type AcceptArguments struct {
+	// Space is the space the stripe is stored in.
+	Space did.DID `cborgen:"space" dagjsongen:"space"`
+	// Put holds a promise of each slot's `/http/put` task result, in slot
+	// order.
+	Put []promise.AwaitOK `cborgen:"_put" dagjsongen:"_put"`
+}
+
+// AcceptOK is the success result of the `/stripe/accept` command.
+type AcceptOK struct {
+	// Stripe is S, the link of the stripe's [Record].
+	Stripe cid.Cid `cborgen:"stripe" dagjsongen:"stripe"`
+	// Site holds the link of the location claim for each slot's piece, in
+	// slot order.
+	Site []cid.Cid `cborgen:"site" dagjsongen:"site"`
 }
 
 // RemoveArguments are the arguments to the `/stripe/remove` command. The

@@ -599,7 +599,7 @@ func (t *AddOK) MarshalCBOR(w io.Writer) error {
 		return err
 	}
 
-	// t.Site ([]promise.AwaitOK) (slice)
+	// t.Site (promise.AwaitOK) (struct)
 	if len("site") > 8192 {
 		return xerrors.Errorf("Value in field \"site\" was too long")
 	}
@@ -611,18 +611,8 @@ func (t *AddOK) MarshalCBOR(w io.Writer) error {
 		return err
 	}
 
-	if len(t.Site) > 8192 {
-		return xerrors.Errorf("Slice value in field t.Site was too long")
-	}
-
-	if err := cw.WriteMajorTypeHeader(cbg.MajArray, uint64(len(t.Site))); err != nil {
+	if err := t.Site.MarshalCBOR(cw); err != nil {
 		return err
-	}
-	for _, v := range t.Site {
-		if err := v.MarshalCBOR(cw); err != nil {
-			return err
-		}
-
 	}
 	return nil
 }
@@ -668,7 +658,284 @@ func (t *AddOK) UnmarshalCBOR(r io.Reader) (err error) {
 		}
 
 		switch string(nameBuf[:nameLen]) {
-		// t.Site ([]promise.AwaitOK) (slice)
+		// t.Site (promise.AwaitOK) (struct)
+		case "site":
+
+			{
+
+				if err := t.Site.UnmarshalCBOR(cr); err != nil {
+					return xerrors.Errorf("unmarshaling t.Site: %w", err)
+				}
+
+			}
+
+		default:
+			// Field doesn't exist on this type, so ignore it
+			if err := cbg.ScanForLinks(r, func(cid.Cid) {}); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+func (t *AcceptArguments) MarshalCBOR(w io.Writer) error {
+	if t == nil {
+		_, err := w.Write(cbg.CborNull)
+		return err
+	}
+
+	cw := cbg.NewCborWriter(w)
+
+	if _, err := cw.Write([]byte{162}); err != nil {
+		return err
+	}
+
+	// t.Put ([]promise.AwaitOK) (slice)
+	if len("_put") > 8192 {
+		return xerrors.Errorf("Value in field \"_put\" was too long")
+	}
+
+	if err := cw.WriteMajorTypeHeader(cbg.MajTextString, uint64(len("_put"))); err != nil {
+		return err
+	}
+	if _, err := cw.WriteString(string("_put")); err != nil {
+		return err
+	}
+
+	if len(t.Put) > 8192 {
+		return xerrors.Errorf("Slice value in field t.Put was too long")
+	}
+
+	if err := cw.WriteMajorTypeHeader(cbg.MajArray, uint64(len(t.Put))); err != nil {
+		return err
+	}
+	for _, v := range t.Put {
+		if err := v.MarshalCBOR(cw); err != nil {
+			return err
+		}
+
+	}
+
+	// t.Space (did.DID) (struct)
+	if len("space") > 8192 {
+		return xerrors.Errorf("Value in field \"space\" was too long")
+	}
+
+	if err := cw.WriteMajorTypeHeader(cbg.MajTextString, uint64(len("space"))); err != nil {
+		return err
+	}
+	if _, err := cw.WriteString(string("space")); err != nil {
+		return err
+	}
+
+	if err := t.Space.MarshalCBOR(cw); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (t *AcceptArguments) UnmarshalCBOR(r io.Reader) (err error) {
+	*t = AcceptArguments{}
+
+	cr := cbg.NewCborReader(r)
+
+	maj, extra, err := cr.ReadHeader()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+	}()
+
+	if maj != cbg.MajMap {
+		return fmt.Errorf("cbor input should be of type map")
+	}
+
+	if extra > cbg.MaxLength {
+		return fmt.Errorf("AcceptArguments: map struct too large (%d)", extra)
+	}
+
+	n := extra
+
+	nameBuf := make([]byte, 5)
+	for i := uint64(0); i < n; i++ {
+		nameLen, ok, err := cbg.ReadFullStringIntoBuf(cr, nameBuf, 8192)
+		if err != nil {
+			return err
+		}
+
+		if !ok {
+			// Field doesn't exist on this type, so ignore it
+			if err := cbg.ScanForLinks(cr, func(cid.Cid) {}); err != nil {
+				return err
+			}
+			continue
+		}
+
+		switch string(nameBuf[:nameLen]) {
+		// t.Put ([]promise.AwaitOK) (slice)
+		case "_put":
+
+			maj, extra, err = cr.ReadHeader()
+			if err != nil {
+				return err
+			}
+
+			if extra > 8192 {
+				return fmt.Errorf("t.Put: array too large (%d)", extra)
+			}
+
+			if maj != cbg.MajArray {
+				return fmt.Errorf("expected cbor array")
+			}
+
+			if extra > 0 {
+				t.Put = make([]promise.AwaitOK, extra)
+			}
+
+			for i := 0; i < int(extra); i++ {
+				{
+					var maj byte
+					var extra uint64
+					var err error
+					_ = maj
+					_ = extra
+					_ = err
+
+					{
+
+						if err := t.Put[i].UnmarshalCBOR(cr); err != nil {
+							return xerrors.Errorf("unmarshaling t.Put[i]: %w", err)
+						}
+
+					}
+
+				}
+			}
+			// t.Space (did.DID) (struct)
+		case "space":
+
+			{
+
+				if err := t.Space.UnmarshalCBOR(cr); err != nil {
+					return xerrors.Errorf("unmarshaling t.Space: %w", err)
+				}
+
+			}
+
+		default:
+			// Field doesn't exist on this type, so ignore it
+			if err := cbg.ScanForLinks(r, func(cid.Cid) {}); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+func (t *AcceptOK) MarshalCBOR(w io.Writer) error {
+	if t == nil {
+		_, err := w.Write(cbg.CborNull)
+		return err
+	}
+
+	cw := cbg.NewCborWriter(w)
+
+	if _, err := cw.Write([]byte{162}); err != nil {
+		return err
+	}
+
+	// t.Site ([]cid.Cid) (slice)
+	if len("site") > 8192 {
+		return xerrors.Errorf("Value in field \"site\" was too long")
+	}
+
+	if err := cw.WriteMajorTypeHeader(cbg.MajTextString, uint64(len("site"))); err != nil {
+		return err
+	}
+	if _, err := cw.WriteString(string("site")); err != nil {
+		return err
+	}
+
+	if len(t.Site) > 8192 {
+		return xerrors.Errorf("Slice value in field t.Site was too long")
+	}
+
+	if err := cw.WriteMajorTypeHeader(cbg.MajArray, uint64(len(t.Site))); err != nil {
+		return err
+	}
+	for _, v := range t.Site {
+
+		if err := cbg.WriteCid(cw, v); err != nil {
+			return xerrors.Errorf("failed to write cid field v: %w", err)
+		}
+
+	}
+
+	// t.Stripe (cid.Cid) (struct)
+	if len("stripe") > 8192 {
+		return xerrors.Errorf("Value in field \"stripe\" was too long")
+	}
+
+	if err := cw.WriteMajorTypeHeader(cbg.MajTextString, uint64(len("stripe"))); err != nil {
+		return err
+	}
+	if _, err := cw.WriteString(string("stripe")); err != nil {
+		return err
+	}
+
+	if err := cbg.WriteCid(cw, t.Stripe); err != nil {
+		return xerrors.Errorf("failed to write cid field t.Stripe: %w", err)
+	}
+
+	return nil
+}
+
+func (t *AcceptOK) UnmarshalCBOR(r io.Reader) (err error) {
+	*t = AcceptOK{}
+
+	cr := cbg.NewCborReader(r)
+
+	maj, extra, err := cr.ReadHeader()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+	}()
+
+	if maj != cbg.MajMap {
+		return fmt.Errorf("cbor input should be of type map")
+	}
+
+	if extra > cbg.MaxLength {
+		return fmt.Errorf("AcceptOK: map struct too large (%d)", extra)
+	}
+
+	n := extra
+
+	nameBuf := make([]byte, 6)
+	for i := uint64(0); i < n; i++ {
+		nameLen, ok, err := cbg.ReadFullStringIntoBuf(cr, nameBuf, 8192)
+		if err != nil {
+			return err
+		}
+
+		if !ok {
+			// Field doesn't exist on this type, so ignore it
+			if err := cbg.ScanForLinks(cr, func(cid.Cid) {}); err != nil {
+				return err
+			}
+			continue
+		}
+
+		switch string(nameBuf[:nameLen]) {
+		// t.Site ([]cid.Cid) (slice)
 		case "site":
 
 			maj, extra, err = cr.ReadHeader()
@@ -685,7 +952,7 @@ func (t *AddOK) UnmarshalCBOR(r io.Reader) (err error) {
 			}
 
 			if extra > 0 {
-				t.Site = make([]promise.AwaitOK, extra)
+				t.Site = make([]cid.Cid, extra)
 			}
 
 			for i := 0; i < int(extra); i++ {
@@ -699,13 +966,29 @@ func (t *AddOK) UnmarshalCBOR(r io.Reader) (err error) {
 
 					{
 
-						if err := t.Site[i].UnmarshalCBOR(cr); err != nil {
-							return xerrors.Errorf("unmarshaling t.Site[i]: %w", err)
+						c, err := cbg.ReadCid(cr)
+						if err != nil {
+							return xerrors.Errorf("failed to read cid field t.Site[i]: %w", err)
 						}
+
+						t.Site[i] = c
 
 					}
 
 				}
+			}
+			// t.Stripe (cid.Cid) (struct)
+		case "stripe":
+
+			{
+
+				c, err := cbg.ReadCid(cr)
+				if err != nil {
+					return xerrors.Errorf("failed to read cid field t.Stripe: %w", err)
+				}
+
+				t.Stripe = c
+
 			}
 
 		default:

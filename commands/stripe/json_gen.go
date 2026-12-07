@@ -604,7 +604,7 @@ func (t *AddOK) MarshalDagJSON(w io.Writer) error {
 		return err
 	}
 
-	// t.Site ([]promise.AwaitOK) (slice)
+	// t.Site (promise.AwaitOK) (struct)
 	if len("site") > 8192 {
 		return fmt.Errorf("string in field \"site\" was too long")
 	}
@@ -614,27 +614,9 @@ func (t *AddOK) MarshalDagJSON(w io.Writer) error {
 	if err := jw.WriteObjectColon(); err != nil {
 		return err
 	}
-	if len(t.Site) > 8192 {
-		return fmt.Errorf("slice value in field t.Site was too long")
+	if err := t.Site.MarshalDagJSON(jw); err != nil {
+		return fmt.Errorf("marshaling field t.Site: %w", err)
 	}
-
-	if err := jw.WriteArrayOpen(); err != nil {
-		return fmt.Errorf("writing array open for field t.Site: %w", err)
-	}
-	for i, v := range t.Site {
-		if i > 0 {
-			if err := jw.WriteComma(); err != nil {
-				return fmt.Errorf("writing comma for field t.Site: %w", err)
-			}
-		}
-		if err := v.MarshalDagJSON(jw); err != nil {
-			return fmt.Errorf("marshaling field v: %w", err)
-		}
-	}
-	if err := jw.WriteArrayClose(); err != nil {
-		return fmt.Errorf("writing array close for field t.Site: %w", err)
-	}
-
 	if err := jw.WriteObjectClose(); err != nil {
 		return err
 	}
@@ -674,7 +656,313 @@ func (t *AddOK) UnmarshalDagJSON(r io.Reader) (err error) {
 			}
 			switch name {
 
-			// t.Site ([]promise.AwaitOK) (slice)
+			// t.Site (promise.AwaitOK) (struct)
+			case "site":
+
+				if err := t.Site.UnmarshalDagJSON(jr); err != nil {
+					return fmt.Errorf("unmarshaling t.Site: %w", err)
+				}
+
+			default:
+				// Field doesn't exist on this type, so ignore it
+				if err := jr.DiscardType(); err != nil {
+					return fmt.Errorf("ignoring field %s for AddOK: %w", name, err)
+				}
+			}
+
+			close, err := jr.ReadObjectCloseOrComma()
+			if err != nil {
+				return fmt.Errorf("reading object close or comma for field AddOK: %w", err)
+			}
+			if close {
+				break
+			}
+			if i == 8192-1 {
+				return fmt.Errorf("map too large for AddOK")
+			}
+		}
+	}
+
+	return nil
+}
+func (t *AcceptArguments) MarshalDagJSON(w io.Writer) error {
+	jw := jsg.NewDagJsonWriter(w)
+	if t == nil {
+		err := jw.WriteNull()
+		return err
+	}
+	if err := jw.WriteObjectOpen(); err != nil {
+		return err
+	}
+	written := false
+
+	// t.Put ([]promise.AwaitOK) (slice)
+	if len("_put") > 8192 {
+		return fmt.Errorf("string in field \"_put\" was too long")
+	}
+	if err := jw.WriteString(string("_put")); err != nil {
+		return fmt.Errorf("writing string for field \"_put\": %w", err)
+	}
+	if err := jw.WriteObjectColon(); err != nil {
+		return err
+	}
+	if len(t.Put) > 8192 {
+		return fmt.Errorf("slice value in field t.Put was too long")
+	}
+
+	if err := jw.WriteArrayOpen(); err != nil {
+		return fmt.Errorf("writing array open for field t.Put: %w", err)
+	}
+	for i, v := range t.Put {
+		if i > 0 {
+			if err := jw.WriteComma(); err != nil {
+				return fmt.Errorf("writing comma for field t.Put: %w", err)
+			}
+		}
+		if err := v.MarshalDagJSON(jw); err != nil {
+			return fmt.Errorf("marshaling field v: %w", err)
+		}
+	}
+	if err := jw.WriteArrayClose(); err != nil {
+		return fmt.Errorf("writing array close for field t.Put: %w", err)
+	}
+
+	written = true
+	if written {
+		if err := jw.WriteComma(); err != nil {
+			return err
+		}
+	}
+
+	// t.Space (did.DID) (struct)
+	if len("space") > 8192 {
+		return fmt.Errorf("string in field \"space\" was too long")
+	}
+	if err := jw.WriteString(string("space")); err != nil {
+		return fmt.Errorf("writing string for field \"space\": %w", err)
+	}
+	if err := jw.WriteObjectColon(); err != nil {
+		return err
+	}
+	if err := t.Space.MarshalDagJSON(jw); err != nil {
+		return fmt.Errorf("marshaling field t.Space: %w", err)
+	}
+	if err := jw.WriteObjectClose(); err != nil {
+		return err
+	}
+	return nil
+}
+func (t *AcceptArguments) UnmarshalDagJSON(r io.Reader) (err error) {
+	*t = AcceptArguments{}
+
+	jr := jsg.NewDagJsonReader(r)
+	defer func() {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+	}()
+	if err := jr.ReadObjectOpen(); err != nil {
+		return fmt.Errorf("reading object open for AcceptArguments: %w", err)
+	}
+	close, err := jr.PeekObjectClose()
+	if err != nil {
+		return fmt.Errorf("peeking object close for AcceptArguments: %w", err)
+	}
+	if close {
+		if err := jr.ReadObjectClose(); err != nil {
+			return fmt.Errorf("reading object close for AcceptArguments: %w", err)
+		}
+	} else {
+		for i := uint64(0); i < 8192; i++ {
+			name, err := jr.ReadString(8192)
+			if err != nil {
+				if errors.Is(err, jsg.ErrLimitExceeded) {
+					return fmt.Errorf("reading string for field AcceptArguments: string too large")
+				}
+				return fmt.Errorf("reading string for field AcceptArguments: %w", err)
+			}
+			if err := jr.ReadObjectColon(); err != nil {
+				return fmt.Errorf("reading object colon for field AcceptArguments: %w", err)
+			}
+			switch name {
+
+			// t.Put ([]promise.AwaitOK) (slice)
+			case "_put":
+				{
+
+					if err := jr.ReadArrayOpen(); err != nil {
+						return fmt.Errorf("reading array open for field t.Put: %w", err)
+					}
+
+					close, err := jr.PeekArrayClose()
+					if err != nil {
+						return fmt.Errorf("peeking array close for field t.Put: %w", err)
+					}
+					if close {
+						if err := jr.ReadArrayClose(); err != nil {
+							return fmt.Errorf("reading array close for field t.Put: %w", err)
+						}
+
+					} else {
+						for i := 0; i < 8192; i++ {
+							item := make([]promise.AwaitOK, 1)
+
+							if err := item[0].UnmarshalDagJSON(jr); err != nil {
+								return fmt.Errorf("unmarshaling item[0]: %w", err)
+							}
+
+							t.Put = append(t.Put, item[0])
+
+							close, err := jr.ReadArrayCloseOrComma()
+							if err != nil {
+								return fmt.Errorf("reading array close or comma for field t.Put: %w", err)
+							}
+							if close {
+								break
+							}
+							if i == 8192-1 {
+								return fmt.Errorf("reading array for field t.Put: slice too large")
+							}
+						}
+					}
+
+				}
+
+				// t.Space (did.DID) (struct)
+			case "space":
+
+				if err := t.Space.UnmarshalDagJSON(jr); err != nil {
+					return fmt.Errorf("unmarshaling t.Space: %w", err)
+				}
+
+			default:
+				// Field doesn't exist on this type, so ignore it
+				if err := jr.DiscardType(); err != nil {
+					return fmt.Errorf("ignoring field %s for AcceptArguments: %w", name, err)
+				}
+			}
+
+			close, err := jr.ReadObjectCloseOrComma()
+			if err != nil {
+				return fmt.Errorf("reading object close or comma for field AcceptArguments: %w", err)
+			}
+			if close {
+				break
+			}
+			if i == 8192-1 {
+				return fmt.Errorf("map too large for AcceptArguments")
+			}
+		}
+	}
+
+	return nil
+}
+func (t *AcceptOK) MarshalDagJSON(w io.Writer) error {
+	jw := jsg.NewDagJsonWriter(w)
+	if t == nil {
+		err := jw.WriteNull()
+		return err
+	}
+	if err := jw.WriteObjectOpen(); err != nil {
+		return err
+	}
+	written := false
+
+	// t.Site ([]cid.Cid) (slice)
+	if len("site") > 8192 {
+		return fmt.Errorf("string in field \"site\" was too long")
+	}
+	if err := jw.WriteString(string("site")); err != nil {
+		return fmt.Errorf("writing string for field \"site\": %w", err)
+	}
+	if err := jw.WriteObjectColon(); err != nil {
+		return err
+	}
+	if len(t.Site) > 8192 {
+		return fmt.Errorf("slice value in field t.Site was too long")
+	}
+
+	if err := jw.WriteArrayOpen(); err != nil {
+		return fmt.Errorf("writing array open for field t.Site: %w", err)
+	}
+	for i, v := range t.Site {
+		if i > 0 {
+			if err := jw.WriteComma(); err != nil {
+				return fmt.Errorf("writing comma for field t.Site: %w", err)
+			}
+		}
+
+		if err := jw.WriteCid(v); err != nil {
+			return fmt.Errorf("writing CID for field v: %w", err)
+		}
+
+	}
+	if err := jw.WriteArrayClose(); err != nil {
+		return fmt.Errorf("writing array close for field t.Site: %w", err)
+	}
+
+	written = true
+	if written {
+		if err := jw.WriteComma(); err != nil {
+			return err
+		}
+	}
+
+	// t.Stripe (cid.Cid) (struct)
+	if len("stripe") > 8192 {
+		return fmt.Errorf("string in field \"stripe\" was too long")
+	}
+	if err := jw.WriteString(string("stripe")); err != nil {
+		return fmt.Errorf("writing string for field \"stripe\": %w", err)
+	}
+	if err := jw.WriteObjectColon(); err != nil {
+		return err
+	}
+
+	if err := jw.WriteCid(t.Stripe); err != nil {
+		return fmt.Errorf("writing CID for field t.Stripe: %w", err)
+	}
+
+	if err := jw.WriteObjectClose(); err != nil {
+		return err
+	}
+	return nil
+}
+func (t *AcceptOK) UnmarshalDagJSON(r io.Reader) (err error) {
+	*t = AcceptOK{}
+
+	jr := jsg.NewDagJsonReader(r)
+	defer func() {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+	}()
+	if err := jr.ReadObjectOpen(); err != nil {
+		return fmt.Errorf("reading object open for AcceptOK: %w", err)
+	}
+	close, err := jr.PeekObjectClose()
+	if err != nil {
+		return fmt.Errorf("peeking object close for AcceptOK: %w", err)
+	}
+	if close {
+		if err := jr.ReadObjectClose(); err != nil {
+			return fmt.Errorf("reading object close for AcceptOK: %w", err)
+		}
+	} else {
+		for i := uint64(0); i < 8192; i++ {
+			name, err := jr.ReadString(8192)
+			if err != nil {
+				if errors.Is(err, jsg.ErrLimitExceeded) {
+					return fmt.Errorf("reading string for field AcceptOK: string too large")
+				}
+				return fmt.Errorf("reading string for field AcceptOK: %w", err)
+			}
+			if err := jr.ReadObjectColon(); err != nil {
+				return fmt.Errorf("reading object colon for field AcceptOK: %w", err)
+			}
+			switch name {
+
+			// t.Site ([]cid.Cid) (slice)
 			case "site":
 				{
 
@@ -693,12 +981,16 @@ func (t *AddOK) UnmarshalDagJSON(r io.Reader) (err error) {
 
 					} else {
 						for i := 0; i < 8192; i++ {
-							item := make([]promise.AwaitOK, 1)
+							item := make([]cid.Cid, 1)
+							{
 
-							if err := item[0].UnmarshalDagJSON(jr); err != nil {
-								return fmt.Errorf("unmarshaling item[0]: %w", err)
+								c, err := jr.ReadCid()
+								if err != nil {
+									return fmt.Errorf("reading CID for field item[0]: %w", err)
+								}
+								item[0] = c
+
 							}
-
 							t.Site = append(t.Site, item[0])
 
 							close, err := jr.ReadArrayCloseOrComma()
@@ -715,22 +1007,34 @@ func (t *AddOK) UnmarshalDagJSON(r io.Reader) (err error) {
 					}
 
 				}
+
+				// t.Stripe (cid.Cid) (struct)
+			case "stripe":
+				{
+
+					c, err := jr.ReadCid()
+					if err != nil {
+						return fmt.Errorf("reading CID for field t.Stripe: %w", err)
+					}
+					t.Stripe = c
+
+				}
 			default:
 				// Field doesn't exist on this type, so ignore it
 				if err := jr.DiscardType(); err != nil {
-					return fmt.Errorf("ignoring field %s for AddOK: %w", name, err)
+					return fmt.Errorf("ignoring field %s for AcceptOK: %w", name, err)
 				}
 			}
 
 			close, err := jr.ReadObjectCloseOrComma()
 			if err != nil {
-				return fmt.Errorf("reading object close or comma for field AddOK: %w", err)
+				return fmt.Errorf("reading object close or comma for field AcceptOK: %w", err)
 			}
 			if close {
 				break
 			}
 			if i == 8192-1 {
-				return fmt.Errorf("map too large for AddOK")
+				return fmt.Errorf("map too large for AcceptOK")
 			}
 		}
 	}
