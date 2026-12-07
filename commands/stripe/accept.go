@@ -10,11 +10,12 @@ import (
 // Accept (/stripe/accept) completes a stripe a `/stripe/add` allocated.
 //
 // The upload service issues the invocation to itself when it answers the
-// `/stripe/add`, whose receipt promises its result, and runs it once the
-// client has concluded the `/http/put` of every slot. No piece is accepted
-// on its storage node before then, so a stripe that cannot complete leaves
+// `/stripe/add`, whose receipt promises its result. It asks no storage node
+// to accept a piece until the client has concluded the `/http/put` of every
+// slot, so a stripe whose puts fail, disagree or never all arrive has
 // nothing accepted. The receipt tells the client what became of the stripe,
-// whatever the outcome.
+// whatever the outcome, and a failure does not wait for every put: the task
+// fails as soon as the stripe cannot complete.
 //
 // On success every piece is accepted on its node and the stripe's [Record]
 // is stored. The result names the stripe and the location claim for each
@@ -25,7 +26,9 @@ import (
 // the location claims of the pieces the space holds.
 //
 // On failure the stripe is not stored, and the allocations that were not
-// accepted are dropped.
+// accepted are dropped. A failure does not undo an accept: when a node
+// refuses its piece, or the stripe expires, after other nodes accepted
+// theirs, those pieces stay on their nodes.
 var Accept = binding.Bind[*AcceptArguments, *AcceptOK](command.MustParse("/stripe/accept"))
 
 const (

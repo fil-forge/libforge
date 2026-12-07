@@ -114,6 +114,8 @@ func TestAddOKRoundTrip(t *testing.T) {
 
 	var js bytes.Buffer
 	require.NoError(t, in.MarshalDagJSON(&js))
+	// One promise, not a list of them.
+	require.JSONEq(t, `{"site":{"await/ok":{"/":"`+in.Site.Task.String()+`"}}}`, js.String())
 	var outJS stripe.AddOK
 	require.NoError(t, outJS.UnmarshalDagJSON(&js))
 	require.Equal(t, in, outJS)
