@@ -52,11 +52,26 @@ type PieceProofs struct {
 	Proofs []cid.Cid `cborgen:"proofs" dagjsongen:"proofs"`
 }
 
+// StorageTermsID is an FWSS storage terms ID, a bytes32 on chain. Value is
+// a fixed-size array, so an ID with leading zero bytes or an all-zero ID
+// keeps all 32 bytes. On the wire it is a 32-byte CBOR byte string, and a
+// byte string of any other length fails to decode.
+type StorageTermsID struct {
+	Value [32]byte
+}
+
 // DataSetCreateArguments are the arguments for /pdp/sign/dataset/create.
+//
+// StorageTermsID is optional. When nil the field is left off the wire, and
+// the encoding is identical to arguments from before the field existed.
+// When set, the requester asks for a CreateDataSetWithStorageTerms
+// signature over that ID. A set ID of all zeros is an explicit request for
+// terms record zero and is distinct from nil.
 type DataSetCreateArguments struct {
-	DataSet  *big.Int `cborgen:"dataSet" dagjsongen:"dataSet"`
-	Payee    []byte   `cborgen:"payee" dagjsongen:"payee"`
-	Metadata Metadata `cborgen:"metadata" dagjsongen:"metadata"`
+	DataSet        *big.Int        `cborgen:"dataSet" dagjsongen:"dataSet"`
+	Payee          []byte          `cborgen:"payee" dagjsongen:"payee"`
+	Metadata       Metadata        `cborgen:"metadata" dagjsongen:"metadata"`
+	StorageTermsID *StorageTermsID `cborgen:"storageTermsId,omitempty" dagjsongen:"storageTermsId,omitempty"`
 }
 
 // DataSetDeleteArguments are the arguments for /pdp/sign/dataset/delete.

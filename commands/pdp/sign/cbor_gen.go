@@ -730,8 +730,13 @@ func (t *DataSetCreateArguments) MarshalCBOR(w io.Writer) error {
 	}
 
 	cw := cbg.NewCborWriter(w)
+	fieldCount := 4
 
-	if _, err := cw.Write([]byte{163}); err != nil {
+	if t.StorageTermsID == nil {
+		fieldCount--
+	}
+
+	if _, err := cw.Write(cbg.CborEncodeMajorType(cbg.MajMap, uint64(fieldCount))); err != nil {
 		return err
 	}
 
@@ -806,6 +811,25 @@ func (t *DataSetCreateArguments) MarshalCBOR(w io.Writer) error {
 	if err := t.Metadata.MarshalCBOR(cw); err != nil {
 		return err
 	}
+
+	// t.StorageTermsID (sign.StorageTermsID) (struct)
+	if t.StorageTermsID != nil {
+
+		if len("storageTermsId") > 8192 {
+			return xerrors.Errorf("Value in field \"storageTermsId\" was too long")
+		}
+
+		if err := cw.WriteMajorTypeHeader(cbg.MajTextString, uint64(len("storageTermsId"))); err != nil {
+			return err
+		}
+		if _, err := cw.WriteString(string("storageTermsId")); err != nil {
+			return err
+		}
+
+		if err := t.StorageTermsID.MarshalCBOR(cw); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -834,7 +858,7 @@ func (t *DataSetCreateArguments) UnmarshalCBOR(r io.Reader) (err error) {
 
 	n := extra
 
-	nameBuf := make([]byte, 8)
+	nameBuf := make([]byte, 14)
 	for i := uint64(0); i < n; i++ {
 		nameLen, ok, err := cbg.ReadFullStringIntoBuf(cr, nameBuf, 8192)
 		if err != nil {
@@ -914,6 +938,26 @@ func (t *DataSetCreateArguments) UnmarshalCBOR(r io.Reader) (err error) {
 
 				if err := t.Metadata.UnmarshalCBOR(cr); err != nil {
 					return xerrors.Errorf("unmarshaling t.Metadata: %w", err)
+				}
+
+			}
+			// t.StorageTermsID (sign.StorageTermsID) (struct)
+		case "storageTermsId":
+
+			{
+
+				b, err := cr.ReadByte()
+				if err != nil {
+					return err
+				}
+				if b != cbg.CborNull[0] {
+					if err := cr.UnreadByte(); err != nil {
+						return err
+					}
+					t.StorageTermsID = new(StorageTermsID)
+					if err := t.StorageTermsID.UnmarshalCBOR(cr); err != nil {
+						return xerrors.Errorf("unmarshaling t.StorageTermsID pointer: %w", err)
+					}
 				}
 
 			}
