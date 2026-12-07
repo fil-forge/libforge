@@ -122,8 +122,13 @@ func NewJobQueue[Job any](handler Handler[Job], opts ...Option) *JobQueue[Job] {
 }
 
 // Queue attempts to queue the job. It will fail if the queue is shutdown, or
-// the passed context cancels before the job can be queued
+// the passed context cancels before the job can be queued. A context that is
+// already canceled always fails, even when the queue could take the job.
 func (p *JobQueue[Job]) Queue(ctx context.Context, j Job) error {
+	// select picks at random among ready cases, so the context is checked first
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
