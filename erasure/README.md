@@ -78,56 +78,56 @@ got, err := io.ReadAll(r)
 
 To read the whole chunk, use offset 0 and `layout.Size()`.
 
-## Reading with a data piece missing
+## Reading with data pieces missing
 
-When a data piece cannot be fetched, `Rebuild` makes the cells it would have held from k other pieces. Only the rows the range covers are needed: `RowsOf` names them, and `RowRange` says which bytes of each piece belong to them.
+When a data piece cannot be fetched, `NewDegradedRangeReader` reads the range from any k pieces, data or parity, and makes the missing cells as it goes. It takes whole rows: `RowsOf` names the rows the range covers, and `RowRange` says which bytes of each piece belong to them.
 
 This example reads the same range as above with data piece 2 missing.
 
 ```go
-const missing = 2
-
 first, last, err := layout.RowsOf(offset, length)
 if err != nil {
 	return err
 }
 
-// Fetch the rows from k other pieces: the remaining data pieces and one
-// parity piece.
-have := map[int]io.Reader{}
+// Fetch the rows from k pieces: the remaining data pieces and one parity
+// piece.
+rows := map[int]io.Reader{}
 for _, slot := range []int{0, 1, 3, 4, 5, 6, 7, 8} {
 	rr, err := layout.RowRange(slot, first, last)
 	if err != nil {
 		return err
 	}
-	have[slot] = bytes.NewReader(pieces[slot].Bytes()[rr.Offset : rr.Offset+rr.Length])
+	// In a service: a ranged GET of rr.Length bytes at rr.Offset of the piece.
+	rows[slot] = bytes.NewReader(pieces[slot].Bytes()[rr.Offset : rr.Offset+rr.Length])
 }
-
-var rebuilt bytes.Buffer
-if err := layout.Rebuild(first, last, have, map[int]io.Writer{missing: &rebuilt}); err != nil {
-	return err
-}
-```
-
-`rebuilt` now holds the missing piece's bytes for those rows, starting at the offset `RowRange` gives for it. The range read wants the part that `DataRanges` names:
-
-```go
-rowRange, err := layout.RowRange(missing, first, last)
+dr, err := layout.NewDegradedRangeReader(offset, length, rows)
 if err != nil {
 	return err
 }
-want := ranges[missing]
-start := want.Offset - rowRange.Offset
-readers[missing] = bytes.NewReader(rebuilt.Bytes()[start : start+want.Length])
+got, err = io.ReadAll(dr)
 ```
 
-The other data pieces get readers of their `DataRanges` ranges, as in a healthy read, and `NewRangeReader` returns the range as before. Readers are consumed as they are read, so the rows given to `Rebuild` and the ranges given to the range reader are separate readers.
+Each piece is fetched once. The row ranges can be up to one cell longer at each end than the ranges a healthy read fetches. Given more than k pieces, the reader uses the k lowest slots and leaves the rest unread.
 
-`Rebuild` writes each row's cells in slot order, as `Encode` does, so its writers can be pipes that a range reader consumes while the rebuild runs. Given more than k pieces, it reads the k lowest slots and leaves the rest unread.
+## Finding the piece that failed
+
+When a piece's reader or writer fails, the error is a `*SlotError` that names the slot and wraps the cause. A consumer can drop that piece and read again from the others.
+
+How much to read again depends on the cause. After a network failure the bytes already read are as good as any, and the rest of the range is enough. After a failed digest check, bytes already read from that piece may be wrong: keep only what has been checked some other way, such as against an authentication tag, and read everything else again.
+
+```go
+var slotErr *erasure.SlotError
+if errors.As(err, &slotErr) {
+	// Read what is still needed with NewDegradedRangeReader, from k pieces
+	// other than slotErr.Slot.
+	fmt.Printf("piece %d failed: %v\n", slotErr.Slot, slotErr.Err)
+}
+```
 
 ## Rebuilding whole pieces
 
-Repair is the same call over every row. Any k pieces rebuild any others, parity included.
+`Rebuild` makes the cells of any pieces from k others, parity included, and writes each to its own writer. Repair runs it over every row.
 
 ```go
 have := map[int]io.Reader{}
@@ -141,11 +141,13 @@ if err := layout.Rebuild(0, layout.Rows()-1, have, want); err != nil {
 }
 ```
 
+`Rebuild` also takes a run of rows, with each reader holding its piece's `RowRange` for them. It writes each row's cells in slot order, as `Encode` does, and given more than k pieces it reads the k lowest slots.
+
 ## Checking what is read
 
 The package does not check bytes against digests. `Rebuild` trusts its inputs: a wrong byte in one gives wrong bytes out, with no error. Check whole pieces against their digests before rebuilding from them, or check what comes out, as Ingot does with the authentication tags of the encrypted chunk.
 
-A reader that checks a digest as it goes can report a mismatch with its last bytes. `Encode`, `Rebuild` and the range reader all pass that error on.
+A reader that checks a digest as it goes can report a mismatch with its last bytes. `Encode`, `Rebuild` and both range readers pass that error on.
 
 ## Limits
 

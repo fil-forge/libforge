@@ -10,6 +10,43 @@ import (
 	"github.com/klauspost/reedsolomon"
 )
 
+// SlotError is a failure to read or write the piece in one slot. A reader or
+// writer of this package returns it, wrapping the error the piece's own
+// reader or writer gave, so a caller can tell which piece failed and carry on
+// without it.
+//
+// An error that already holds a SlotError is passed on as it is. When
+// [Layout.Rebuild] feeds a range reader through a pipe and one of its pieces
+// fails, the error names the piece that failed, whichever slot the range
+// reader was reading.
+type SlotError struct {
+	Slot int
+	Err  error
+}
+
+func (e *SlotError) Error() string { return fmt.Sprintf("erasure: slot %d: %v", e.Slot, e.Err) }
+
+func (e *SlotError) Unwrap() error { return e.Err }
+
+// slotError returns err as a failure of the piece in slot, unless err already
+// names the slot that failed.
+func slotError(slot int, err error) error {
+	var se *SlotError
+	if errors.As(err, &se) {
+		return err
+	}
+	return &SlotError{Slot: slot, Err: err}
+}
+
+// atEnd reports whether err is a reader's plain end, [io.EOF] itself. An
+// error that wraps io.EOF is a failure like any other: a [SlotError] from a
+// rebuild that ran out of a piece must reach the caller as it is.
+func atEnd(err error) bool {
+	return err == io.EOF
+}
+
+var errNoReader = errors.New("no reader")
+
 // bufLen returns the length of a buffer of cells cells of cell bytes each, or
 // an error when that is more than a slice can hold.
 func bufLen(cells int, cell uint64) (int, error) {
@@ -21,14 +58,18 @@ func bufLen(cells int, cell uint64) (int, error) {
 
 // readFull fills buf from r. Unlike [io.ReadFull] it keeps an error that
 // arrives with the last bytes, as a reader that checks a digest may give one.
-// A reader that ends before buf is full gives [io.ErrUnexpectedEOF].
+// A reader that ends before buf is full gives [io.ErrUnexpectedEOF]. A nil
+// reader is an error unless buf is empty.
 func readFull(r io.Reader, buf []byte) error {
+	if r == nil && len(buf) > 0 {
+		return errNoReader
+	}
 	for n := 0; n < len(buf); {
 		m, err := r.Read(buf[n:])
 		n += m
 		switch {
 		case err == nil:
-		case !errors.Is(err, io.EOF):
+		case !atEnd(err):
 			return err
 		case n < len(buf):
 			return io.ErrUnexpectedEOF
@@ -97,7 +138,7 @@ func (l Layout) Encode(src io.Reader, pieces []io.Writer) error {
 				continue
 			}
 			if _, err := w.Write(shards[slot][:real]); err != nil {
-				return fmt.Errorf("erasure: writing slot %d: %w", slot, err)
+				return slotError(slot, fmt.Errorf("writing: %w", err))
 			}
 		}
 	}
@@ -106,7 +147,7 @@ func (l Layout) Encode(src io.Reader, pieces []io.Writer) error {
 	switch n, err := io.ReadFull(src, extra[:]); {
 	case n > 0:
 		return fmt.Errorf("erasure: stripe chunk is longer than %d bytes", l.size)
-	case !errors.Is(err, io.EOF):
+	case !atEnd(err):
 		return fmt.Errorf("erasure: reading the end of the stripe chunk: %w", err)
 	}
 	return nil
@@ -146,15 +187,15 @@ func (r *rangeReader) Read(p []byte) (int, error) {
 	want := min(r.l.cell-inRow%r.l.cell, r.end-r.pos, uint64(len(p)))
 	src := r.pieces[slot]
 	if src == nil {
-		return 0, fmt.Errorf("erasure: no reader for slot %d", slot)
+		return 0, slotError(slot, errNoReader)
 	}
 	n, err := src.Read(p[:want])
 	r.pos += uint64(n)
-	if err != nil && (!errors.Is(err, io.EOF) || n == 0) {
-		if errors.Is(err, io.EOF) {
+	if err != nil && (!atEnd(err) || n == 0) {
+		if atEnd(err) {
 			err = io.ErrUnexpectedEOF
 		}
-		return n, fmt.Errorf("erasure: reading slot %d: %w", slot, err)
+		return n, slotError(slot, fmt.Errorf("reading: %w", err))
 	}
 	return n, nil
 }
@@ -236,7 +277,7 @@ func (l Layout) Rebuild(first, last uint64, have map[int]io.Reader, want map[int
 			next++
 			real := l.cellLen(slot, n)
 			if err := readFull(src, shard[:real]); err != nil {
-				return fmt.Errorf("erasure: reading row %d of slot %d: %w", row, slot, err)
+				return slotError(slot, fmt.Errorf("reading row %d: %w", row, err))
 			}
 			// A short data cell is coded with zeros after its last byte.
 			clear(shard[real:])
@@ -256,7 +297,7 @@ func (l Layout) Rebuild(first, last uint64, have map[int]io.Reader, want map[int
 				continue
 			}
 			if _, err := want[slot].Write(shards[slot][:real]); err != nil {
-				return fmt.Errorf("erasure: writing slot %d: %w", slot, err)
+				return slotError(slot, fmt.Errorf("writing: %w", err))
 			}
 		}
 	}

@@ -17,9 +17,10 @@
 //
 // A [Layout] holds the arithmetic: the length of each piece, and where a byte
 // range of the chunk is found in the data pieces. [Layout.Encode] makes the
-// pieces, [Layout.NewRangeReader] puts a range back together from the data
-// pieces, and [Layout.Rebuild] makes any piece's cells from k others, for a
-// read with a data piece missing and for repair.
+// pieces, and [Layout.NewRangeReader] puts a range back together from the data
+// pieces. With data pieces missing, [Layout.NewDegradedRangeReader] reads a
+// range from any k pieces. [Layout.Rebuild] makes any piece's cells from k
+// others, for repair.
 package erasure
 
 import (
