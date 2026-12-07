@@ -153,7 +153,8 @@ func (r *rangeReader) Read(p []byte) (int, error) {
 // rows, and needs at least k slots. Given more, Rebuild reads the k lowest
 // slots and leaves the rest unread. want maps a slot to the writer that
 // receives its row range. A slot cannot be in both. Rebuild holds one row in
-// memory at a time.
+// memory at a time, and writes each row's cells in slot order, as
+// [Layout.Encode] does, so the writers may be pipes read in that order.
 //
 // The pieces in have are trusted: a wrong byte in one gives wrong bytes out,
 // with no error. Check whole pieces against their digests first, or check
@@ -188,6 +189,11 @@ func (l Layout) Rebuild(first, last uint64, have map[int]io.Reader, want map[int
 	}
 	slices.Sort(sources)
 	sources = sources[:l.k]
+	targets := make([]int, 0, len(want))
+	for slot := range want {
+		targets = append(targets, slot)
+	}
+	slices.Sort(targets)
 
 	enc, err := l.coder()
 	if err != nil {
@@ -224,7 +230,7 @@ func (l Layout) Rebuild(first, last uint64, have map[int]io.Reader, want map[int
 			clear(shard[real:])
 			shards[slot] = shard
 		}
-		for slot := range want {
+		for _, slot := range targets {
 			// An empty shard with room to grow is rebuilt in place.
 			shards[slot] = buf[next*cell : next*cell : next*cell+plen]
 			next++
@@ -232,12 +238,12 @@ func (l Layout) Rebuild(first, last uint64, have map[int]io.Reader, want map[int
 		if err := enc.ReconstructSome(shards, required); err != nil {
 			return fmt.Errorf("erasure: rebuilding row %d: %w", row, err)
 		}
-		for slot, w := range want {
+		for _, slot := range targets {
 			real := l.cellLen(slot, n)
 			if real == 0 {
 				continue
 			}
-			if _, err := w.Write(shards[slot][:real]); err != nil {
+			if _, err := want[slot].Write(shards[slot][:real]); err != nil {
 				return fmt.Errorf("erasure: writing slot %d: %w", slot, err)
 			}
 		}

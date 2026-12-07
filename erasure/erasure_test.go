@@ -391,6 +391,35 @@ func TestNoEmptyWrites(t *testing.T) {
 	require.Equal(t, bufs[3].Bytes(), three.Bytes())
 }
 
+// Rebuild writes a row's cells in slot order, so a range reader can take
+// rebuilt data pieces straight from pipes.
+func TestRebuildFeedsARangeReaderThroughPipes(t *testing.T) {
+	l := layoutOf(t, shape{size: 38, k: 4, m: 2, cell: 4})
+	chunk := chunkOf(38, 13)
+	pieces := encode(t, l, chunk)
+
+	// Data pieces 0 and 1 are missing, and the read is of the whole chunk.
+	for round := 0; round < 20; round++ {
+		have := map[int]io.Reader{}
+		for _, slot := range []int{2, 3, 4, 5} {
+			have[slot] = bytes.NewReader(pieces[slot])
+		}
+		r0, w0 := io.Pipe()
+		r1, w1 := io.Pipe()
+		go func() {
+			err := l.Rebuild(0, l.Rows()-1, have, map[int]io.Writer{0: w0, 1: w1})
+			w0.CloseWithError(err)
+			w1.CloseWithError(err)
+		}()
+		readers := []io.Reader{r0, r1, bytes.NewReader(pieces[2]), bytes.NewReader(pieces[3])}
+		r, err := l.NewRangeReader(0, l.Size(), readers)
+		require.NoError(t, err)
+		got, err := io.ReadAll(r)
+		require.NoError(t, err)
+		require.Equal(t, chunk, got)
+	}
+}
+
 type noEmptyWrites struct{ w io.Writer }
 
 func (n noEmptyWrites) Write(p []byte) (int, error) {
