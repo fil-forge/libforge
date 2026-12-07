@@ -38,6 +38,13 @@ func slotError(slot int, err error) error {
 	return &SlotError{Slot: slot, Err: err}
 }
 
+// atEnd reports whether err is a reader's plain end, [io.EOF] itself. An
+// error that wraps io.EOF is a failure like any other: a [SlotError] from a
+// rebuild that ran out of a piece must reach the caller as it is.
+func atEnd(err error) bool {
+	return err == io.EOF
+}
+
 var errNoReader = errors.New("no reader")
 
 // bufLen returns the length of a buffer of cells cells of cell bytes each, or
@@ -62,7 +69,7 @@ func readFull(r io.Reader, buf []byte) error {
 		n += m
 		switch {
 		case err == nil:
-		case !errors.Is(err, io.EOF):
+		case !atEnd(err):
 			return err
 		case n < len(buf):
 			return io.ErrUnexpectedEOF
@@ -140,7 +147,7 @@ func (l Layout) Encode(src io.Reader, pieces []io.Writer) error {
 	switch n, err := io.ReadFull(src, extra[:]); {
 	case n > 0:
 		return fmt.Errorf("erasure: stripe chunk is longer than %d bytes", l.size)
-	case !errors.Is(err, io.EOF):
+	case !atEnd(err):
 		return fmt.Errorf("erasure: reading the end of the stripe chunk: %w", err)
 	}
 	return nil
@@ -184,8 +191,8 @@ func (r *rangeReader) Read(p []byte) (int, error) {
 	}
 	n, err := src.Read(p[:want])
 	r.pos += uint64(n)
-	if err != nil && (!errors.Is(err, io.EOF) || n == 0) {
-		if errors.Is(err, io.EOF) {
+	if err != nil && (!atEnd(err) || n == 0) {
+		if atEnd(err) {
 			err = io.ErrUnexpectedEOF
 		}
 		return n, slotError(slot, fmt.Errorf("reading: %w", err))

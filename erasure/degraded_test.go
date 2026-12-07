@@ -190,6 +190,49 @@ func TestSlotErrorThroughAPipe(t *testing.T) {
 	require.ErrorIs(t, err, boom)
 }
 
+// An error that wraps the end of a reader is a failure. A slot error that
+// does so keeps its slot, whether it comes before the bytes wanted or with
+// the last of them.
+func TestSlotErrorWrappingEOF(t *testing.T) {
+	l := layoutOf(t, shape{size: 38, k: 4, m: 2, cell: 4})
+	pieces := encode(t, l, chunkOf(38, 27))
+	inner := &erasure.SlotError{Slot: 5, Err: io.EOF}
+	requireInner := func(err error) {
+		t.Helper()
+		var se *erasure.SlotError
+		require.ErrorAs(t, err, &se)
+		require.Same(t, inner, se)
+	}
+	// early fails before its last byte, late with it.
+	early := func(b []byte) io.Reader { return io.MultiReader(bytes.NewReader(b[:len(b)-1]), errReader{inner}) }
+	late := func(b []byte) io.Reader { return &errWithLastBytes{r: bytes.NewReader(b), err: inner} }
+
+	for name, failing := range map[string]func([]byte) io.Reader{"early": early, "late": late} {
+		t.Run(name, func(t *testing.T) {
+			have := asReaders(rowReaders(t, l, pieces, 0, 38, []int{1, 2, 3, 4}))
+			have[2] = failing(pieces[2])
+			requireInner(l.Rebuild(0, l.Rows()-1, have, map[int]io.Writer{0: io.Discard}))
+
+			rows := asReaders(rowReaders(t, l, pieces, 0, 38, []int{1, 2, 3, 4}))
+			rows[2] = failing(pieces[2])
+			r, err := l.NewDegradedRangeReader(0, 38, rows)
+			require.NoError(t, err)
+			_, err = io.ReadAll(r)
+			requireInner(err)
+
+			readers := []io.Reader{bytes.NewReader(pieces[0]), bytes.NewReader(pieces[1]), failing(pieces[2]), bytes.NewReader(pieces[3])}
+			r, err = l.NewRangeReader(0, 38, readers)
+			require.NoError(t, err)
+			_, err = io.ReadAll(r)
+			requireInner(err)
+		})
+	}
+}
+
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
+
 // A slot given with no reader is an error once its bytes are needed, and is
 // fine when its row range is empty.
 func TestNilReaders(t *testing.T) {
