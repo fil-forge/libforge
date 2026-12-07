@@ -19,6 +19,24 @@ func bufLen(cells int, cell uint64) (int, error) {
 	return cells * int(cell), nil
 }
 
+// readFull fills buf from r. Unlike [io.ReadFull] it keeps an error that
+// arrives with the last bytes, as a reader that checks a digest may give one.
+// A reader that ends before buf is full gives [io.ErrUnexpectedEOF].
+func readFull(r io.Reader, buf []byte) error {
+	for n := 0; n < len(buf); {
+		m, err := r.Read(buf[n:])
+		n += m
+		switch {
+		case err == nil:
+		case !errors.Is(err, io.EOF):
+			return err
+		case n < len(buf):
+			return io.ErrUnexpectedEOF
+		}
+	}
+	return nil
+}
+
 // coder returns the Reed-Solomon coder for the layout's k and m, in the
 // library's default configuration, which is the code the package defines.
 func (l Layout) coder() (reedsolomon.Encoder, error) {
@@ -55,10 +73,7 @@ func (l Layout) Encode(src io.Reader, pieces []io.Writer) error {
 
 	for row := uint64(0); row < l.Rows(); row++ {
 		n := l.rowBytes(row)
-		if _, err := io.ReadFull(src, data[:n]); err != nil {
-			if errors.Is(err, io.EOF) {
-				err = io.ErrUnexpectedEOF
-			}
+		if err := readFull(src, data[:n]); err != nil {
 			return fmt.Errorf("erasure: reading row %d of the stripe chunk: %w", row, err)
 		}
 		// Bytes past the end of the chunk count as zeros.
@@ -220,10 +235,7 @@ func (l Layout) Rebuild(first, last uint64, have map[int]io.Reader, want map[int
 			shard := buf[next*cell : next*cell+plen]
 			next++
 			real := l.cellLen(slot, n)
-			if _, err := io.ReadFull(src, shard[:real]); err != nil {
-				if errors.Is(err, io.EOF) {
-					err = io.ErrUnexpectedEOF
-				}
+			if err := readFull(src, shard[:real]); err != nil {
 				return fmt.Errorf("erasure: reading row %d of slot %d: %w", row, slot, err)
 			}
 			// A short data cell is coded with zeros after its last byte.

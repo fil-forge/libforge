@@ -420,6 +420,49 @@ func TestRebuildFeedsARangeReaderThroughPipes(t *testing.T) {
 	}
 }
 
+// A reader that checks a digest may report a mismatch together with its last
+// bytes. Encode, Rebuild and a range read all pass the error on.
+func TestAnErrorWithTheLastBytesIsReported(t *testing.T) {
+	l := layoutOf(t, shape{size: 38, k: 4, m: 2, cell: 4})
+	chunk := chunkOf(38, 14)
+	pieces := encode(t, l, chunk)
+	mismatch := errors.New("digest mismatch")
+	failing := func(b []byte) io.Reader { return &errWithLastBytes{r: bytes.NewReader(b), err: mismatch} }
+
+	discard := make([]io.Writer, l.Slots())
+	for i := range discard {
+		discard[i] = io.Discard
+	}
+	require.ErrorIs(t, l.Encode(failing(chunk), discard), mismatch)
+
+	have := map[int]io.Reader{}
+	for _, slot := range []int{1, 2, 3} {
+		have[slot] = bytes.NewReader(pieces[slot])
+	}
+	have[4] = failing(pieces[4])
+	require.ErrorIs(t, l.Rebuild(0, l.Rows()-1, have, map[int]io.Writer{0: io.Discard}), mismatch)
+
+	readers := []io.Reader{bytes.NewReader(pieces[0]), bytes.NewReader(pieces[1]), failing(pieces[2]), bytes.NewReader(pieces[3])}
+	r, err := l.NewRangeReader(0, l.Size(), readers)
+	require.NoError(t, err)
+	_, err = io.ReadAll(r)
+	require.ErrorIs(t, err, mismatch)
+}
+
+// errWithLastBytes returns err from the read that empties r.
+type errWithLastBytes struct {
+	r   *bytes.Reader
+	err error
+}
+
+func (e *errWithLastBytes) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err == nil && e.r.Len() == 0 {
+		err = e.err
+	}
+	return n, err
+}
+
 type noEmptyWrites struct{ w io.Writer }
 
 func (n noEmptyWrites) Write(p []byte) (int, error) {
