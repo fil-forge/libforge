@@ -30,7 +30,9 @@ import (
 // On failure the stripe is not stored, and nothing allocated for it is kept.
 // The allocations that were not accepted are dropped. When a node refuses its
 // piece, or the stripe expires, after other nodes accepted theirs, the
-// service releases those pieces. Each release names this task as its cause
+// service releases those pieces, unless something else in the space still
+// refers to the same bytes on that node: a node holds one claim for a space
+// on a digest, whatever shares it. Each release names this task as its cause
 // and carries this invocation and its receipt, so the node can check that
 // the stripe it accepted the piece for failed (see blob.Release).
 var Accept = binding.Bind[*AcceptArguments, *AcceptOK](command.MustParse("/stripe/accept"))
