@@ -696,27 +696,27 @@ func (t *AcceptArguments) MarshalDagJSON(w io.Writer) error {
 	}
 	written := false
 
-	// t.Put ([]promise.AwaitOK) (slice)
-	if len("_put") > 8192 {
-		return fmt.Errorf("string in field \"_put\" was too long")
+	// t.Accept ([]promise.AwaitOK) (slice)
+	if len("_accept") > 8192 {
+		return fmt.Errorf("string in field \"_accept\" was too long")
 	}
-	if err := jw.WriteString(string("_put")); err != nil {
-		return fmt.Errorf("writing string for field \"_put\": %w", err)
+	if err := jw.WriteString(string("_accept")); err != nil {
+		return fmt.Errorf("writing string for field \"_accept\": %w", err)
 	}
 	if err := jw.WriteObjectColon(); err != nil {
 		return err
 	}
-	if len(t.Put) > 8192 {
-		return fmt.Errorf("slice value in field t.Put was too long")
+	if len(t.Accept) > 8192 {
+		return fmt.Errorf("slice value in field t.Accept was too long")
 	}
 
 	if err := jw.WriteArrayOpen(); err != nil {
-		return fmt.Errorf("writing array open for field t.Put: %w", err)
+		return fmt.Errorf("writing array open for field t.Accept: %w", err)
 	}
-	for i, v := range t.Put {
+	for i, v := range t.Accept {
 		if i > 0 {
 			if err := jw.WriteComma(); err != nil {
-				return fmt.Errorf("writing comma for field t.Put: %w", err)
+				return fmt.Errorf("writing comma for field t.Accept: %w", err)
 			}
 		}
 		if err := v.MarshalDagJSON(jw); err != nil {
@@ -724,7 +724,7 @@ func (t *AcceptArguments) MarshalDagJSON(w io.Writer) error {
 		}
 	}
 	if err := jw.WriteArrayClose(); err != nil {
-		return fmt.Errorf("writing array close for field t.Put: %w", err)
+		return fmt.Errorf("writing array close for field t.Accept: %w", err)
 	}
 
 	written = true
@@ -786,21 +786,21 @@ func (t *AcceptArguments) UnmarshalDagJSON(r io.Reader) (err error) {
 			}
 			switch name {
 
-			// t.Put ([]promise.AwaitOK) (slice)
-			case "_put":
+			// t.Accept ([]promise.AwaitOK) (slice)
+			case "_accept":
 				{
 
 					if err := jr.ReadArrayOpen(); err != nil {
-						return fmt.Errorf("reading array open for field t.Put: %w", err)
+						return fmt.Errorf("reading array open for field t.Accept: %w", err)
 					}
 
 					close, err := jr.PeekArrayClose()
 					if err != nil {
-						return fmt.Errorf("peeking array close for field t.Put: %w", err)
+						return fmt.Errorf("peeking array close for field t.Accept: %w", err)
 					}
 					if close {
 						if err := jr.ReadArrayClose(); err != nil {
-							return fmt.Errorf("reading array close for field t.Put: %w", err)
+							return fmt.Errorf("reading array close for field t.Accept: %w", err)
 						}
 
 					} else {
@@ -811,17 +811,17 @@ func (t *AcceptArguments) UnmarshalDagJSON(r io.Reader) (err error) {
 								return fmt.Errorf("unmarshaling item[0]: %w", err)
 							}
 
-							t.Put = append(t.Put, item[0])
+							t.Accept = append(t.Accept, item[0])
 
 							close, err := jr.ReadArrayCloseOrComma()
 							if err != nil {
-								return fmt.Errorf("reading array close or comma for field t.Put: %w", err)
+								return fmt.Errorf("reading array close or comma for field t.Accept: %w", err)
 							}
 							if close {
 								break
 							}
 							if i == 8192-1 {
-								return fmt.Errorf("reading array for field t.Put: slice too large")
+								return fmt.Errorf("reading array for field t.Accept: slice too large")
 							}
 						}
 					}

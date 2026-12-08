@@ -14,7 +14,8 @@ type ReleaseOK = commands.Unit
 // Release (/blob/release) is the claim-release inverse of `/blob/allocate`:
 // it drops one space's reference to a blob on a storage node. The upload
 // service invokes it when a space removes a blob with `/blob/remove`, or
-// removes a stripe that holds the blob as a piece with `/stripe/remove`.
+// removes a stripe that holds the blob as a piece with `/stripe/remove`. It
+// also invokes it for a piece a node accepted for a stripe that then failed.
 //
 // Served by storage nodes (subject = the provider DID, invoked by the upload
 // service under its registration delegation; the space travels in the
@@ -25,11 +26,13 @@ type ReleaseOK = commands.Unit
 // retired on-chain. Physical deletion is always asynchronous: the removal
 // machinery re-verifies zero claims before every destructive step.
 //
-// The node does not take the upload service's word that the space asked for
-// the removal. The release carries Cause, a link to the space's removal task,
-// and that invocation MUST ride in the request container with its proofs. The
-// node checks that it is a valid invocation with a proof chain rooted at the
-// release's Space, and that it is one of:
+// The node does not take the upload service's word that the claim is to be
+// dropped. The release carries Cause, a link to the task that justifies it,
+// and that invocation MUST ride in the request container.
+//
+// A removal by the space rides with its proofs. The node checks that it is a
+// valid invocation with a proof chain rooted at the release's Space, and that
+// it is one of:
 //
 //   - a `/blob/remove` whose subject is the release's Space and whose digest
 //     is the release's Digest;
@@ -40,9 +43,26 @@ type ReleaseOK = commands.Unit
 //     is the stripe the removal names, and that the record lists the
 //     release's Digest as one of its pieces.
 //
-// The node rejects a release whose cause invocation is absent or is neither
-// command (UnknownCause), and one whose cause is not authorized by the space
-// or fails the checks above (InvalidCause).
+// A stripe that failed was never stored, so the space has no removal to
+// issue for it. Its cause is the `/stripe/accept` task that failed, and the
+// receipt of that task MUST ride in the request container too. The node
+// checks that:
+//
+//   - the invocation and its receipt are validly signed by the issuer of the
+//     release, and the receipt is a failure;
+//   - the Space in the task's arguments is the release's Space;
+//   - the `/blob/accept` task that made the node's claim on the release's
+//     Digest for the Space is one of those the task's arguments name.
+//
+// The last check ties the release to the space: the node accepted the piece
+// for a put into an allocation that names the space's `/stripe/add` as its
+// cause, so only a claim made for that stripe can be released. The container
+// MAY also hold the failed `/blob/accept` receipt of the node that refused
+// its piece, when there is one. The node does not require it.
+//
+// The node rejects a release whose cause invocation is absent or is none of
+// these commands (UnknownCause), and one whose cause fails the checks above
+// (InvalidCause).
 //
 // Idempotent: releasing an unknown or already-released blob succeeds. The
 // receipt carries no payload (Unit).
@@ -56,18 +76,20 @@ const StripeRecordMetadataKey = "record"
 
 // UnknownCauseErrorName is the stable receipt-failure name when a release's
 // Cause is undefined, the linked invocation is not present in the request
-// container, or the linked invocation is neither a `/blob/remove` nor a
-// `/stripe/remove` task.
+// container, or the linked invocation is not a `/blob/remove`, a
+// `/stripe/remove` or a `/stripe/accept` task.
 const UnknownCauseErrorName = "UnknownCause"
 
 var ErrUnknownCause = errors.New(UnknownCauseErrorName, "unknown cause invocation")
 
 // InvalidCauseErrorName is the stable receipt-failure name when the linked
-// invocation fails validation as a UCAN from Space, its subject does not
-// equal Space, or it does not cover Digest: a
-// `/blob/remove` of another digest, or a `/stripe/remove` whose stripe record
-// is missing from the release's metadata, has another link, or does not list
-// Digest.
+// invocation does not justify the release. A removal fails validation as a
+// UCAN from Space, has a subject other than Space, or does not cover Digest:
+// a `/blob/remove` of another digest, or a `/stripe/remove` whose stripe
+// record is missing from the release's metadata, has another link, or does
+// not list Digest. A `/stripe/accept` is not from the issuer of the release,
+// has no failure receipt in the request container, is for another space, or
+// does not name the `/blob/accept` task that made the node's claim.
 const InvalidCauseErrorName = "InvalidCause"
 
 var ErrInvalidCause = errors.New(InvalidCauseErrorName, "cause invocation does not match release arguments")

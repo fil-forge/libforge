@@ -10,8 +10,10 @@ import (
 // Accept (/stripe/accept) completes a stripe a `/stripe/add` allocated.
 //
 // The upload service issues the invocation to itself when it answers the
-// `/stripe/add`, whose receipt promises its result. It asks no storage node
-// to accept a piece until the client has concluded the `/http/put` of every
+// `/stripe/add`, whose receipt promises its result. Its arguments name the
+// `/blob/accept` task of each slot, which the service fixes at the same time
+// and sends to the slot's storage node later. It asks no storage node to
+// accept a piece until the client has concluded the `/http/put` of every
 // slot, so a stripe whose puts fail, disagree or never all arrive has
 // nothing accepted. The receipt tells the client what became of the stripe,
 // whatever the outcome, and a failure does not wait for every put: the task
@@ -25,10 +27,12 @@ import (
 // none of the new pieces is accepted. The task succeeds with that stripe and
 // the location claims of the pieces the space holds.
 //
-// On failure the stripe is not stored, and the allocations that were not
-// accepted are dropped. A failure does not undo an accept: when a node
-// refuses its piece, or the stripe expires, after other nodes accepted
-// theirs, those pieces stay on their nodes.
+// On failure the stripe is not stored, and nothing allocated for it is kept.
+// The allocations that were not accepted are dropped. When a node refuses its
+// piece, or the stripe expires, after other nodes accepted theirs, the
+// service releases those pieces. Each release names this task as its cause
+// and carries this invocation and its receipt, so the node can check that
+// the stripe it accepted the piece for failed (see blob.Release).
 var Accept = binding.Bind[*AcceptArguments, *AcceptOK](command.MustParse("/stripe/accept"))
 
 const (

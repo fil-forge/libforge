@@ -691,32 +691,6 @@ func (t *AcceptArguments) MarshalCBOR(w io.Writer) error {
 		return err
 	}
 
-	// t.Put ([]promise.AwaitOK) (slice)
-	if len("_put") > 8192 {
-		return xerrors.Errorf("Value in field \"_put\" was too long")
-	}
-
-	if err := cw.WriteMajorTypeHeader(cbg.MajTextString, uint64(len("_put"))); err != nil {
-		return err
-	}
-	if _, err := cw.WriteString(string("_put")); err != nil {
-		return err
-	}
-
-	if len(t.Put) > 8192 {
-		return xerrors.Errorf("Slice value in field t.Put was too long")
-	}
-
-	if err := cw.WriteMajorTypeHeader(cbg.MajArray, uint64(len(t.Put))); err != nil {
-		return err
-	}
-	for _, v := range t.Put {
-		if err := v.MarshalCBOR(cw); err != nil {
-			return err
-		}
-
-	}
-
 	// t.Space (did.DID) (struct)
 	if len("space") > 8192 {
 		return xerrors.Errorf("Value in field \"space\" was too long")
@@ -731,6 +705,32 @@ func (t *AcceptArguments) MarshalCBOR(w io.Writer) error {
 
 	if err := t.Space.MarshalCBOR(cw); err != nil {
 		return err
+	}
+
+	// t.Accept ([]promise.AwaitOK) (slice)
+	if len("_accept") > 8192 {
+		return xerrors.Errorf("Value in field \"_accept\" was too long")
+	}
+
+	if err := cw.WriteMajorTypeHeader(cbg.MajTextString, uint64(len("_accept"))); err != nil {
+		return err
+	}
+	if _, err := cw.WriteString(string("_accept")); err != nil {
+		return err
+	}
+
+	if len(t.Accept) > 8192 {
+		return xerrors.Errorf("Slice value in field t.Accept was too long")
+	}
+
+	if err := cw.WriteMajorTypeHeader(cbg.MajArray, uint64(len(t.Accept))); err != nil {
+		return err
+	}
+	for _, v := range t.Accept {
+		if err := v.MarshalCBOR(cw); err != nil {
+			return err
+		}
+
 	}
 	return nil
 }
@@ -760,7 +760,7 @@ func (t *AcceptArguments) UnmarshalCBOR(r io.Reader) (err error) {
 
 	n := extra
 
-	nameBuf := make([]byte, 5)
+	nameBuf := make([]byte, 7)
 	for i := uint64(0); i < n; i++ {
 		nameLen, ok, err := cbg.ReadFullStringIntoBuf(cr, nameBuf, 8192)
 		if err != nil {
@@ -776,8 +776,18 @@ func (t *AcceptArguments) UnmarshalCBOR(r io.Reader) (err error) {
 		}
 
 		switch string(nameBuf[:nameLen]) {
-		// t.Put ([]promise.AwaitOK) (slice)
-		case "_put":
+		// t.Space (did.DID) (struct)
+		case "space":
+
+			{
+
+				if err := t.Space.UnmarshalCBOR(cr); err != nil {
+					return xerrors.Errorf("unmarshaling t.Space: %w", err)
+				}
+
+			}
+			// t.Accept ([]promise.AwaitOK) (slice)
+		case "_accept":
 
 			maj, extra, err = cr.ReadHeader()
 			if err != nil {
@@ -785,7 +795,7 @@ func (t *AcceptArguments) UnmarshalCBOR(r io.Reader) (err error) {
 			}
 
 			if extra > 8192 {
-				return fmt.Errorf("t.Put: array too large (%d)", extra)
+				return fmt.Errorf("t.Accept: array too large (%d)", extra)
 			}
 
 			if maj != cbg.MajArray {
@@ -793,7 +803,7 @@ func (t *AcceptArguments) UnmarshalCBOR(r io.Reader) (err error) {
 			}
 
 			if extra > 0 {
-				t.Put = make([]promise.AwaitOK, extra)
+				t.Accept = make([]promise.AwaitOK, extra)
 			}
 
 			for i := 0; i < int(extra); i++ {
@@ -807,23 +817,13 @@ func (t *AcceptArguments) UnmarshalCBOR(r io.Reader) (err error) {
 
 					{
 
-						if err := t.Put[i].UnmarshalCBOR(cr); err != nil {
-							return xerrors.Errorf("unmarshaling t.Put[i]: %w", err)
+						if err := t.Accept[i].UnmarshalCBOR(cr); err != nil {
+							return xerrors.Errorf("unmarshaling t.Accept[i]: %w", err)
 						}
 
 					}
 
 				}
-			}
-			// t.Space (did.DID) (struct)
-		case "space":
-
-			{
-
-				if err := t.Space.UnmarshalCBOR(cr); err != nil {
-					return xerrors.Errorf("unmarshaling t.Space: %w", err)
-				}
-
 			}
 
 		default:

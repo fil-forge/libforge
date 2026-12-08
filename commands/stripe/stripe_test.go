@@ -125,8 +125,8 @@ func TestAcceptRoundTrip(t *testing.T) {
 	space, err := did.Parse("did:web:space.example.com")
 	require.NoError(t, err)
 	args := stripe.AcceptArguments{
-		Space: space,
-		Put:   []promise.AwaitOK{{Task: linkOf(t, "a")}, {Task: linkOf(t, "b")}},
+		Space:  space,
+		Accept: []promise.AwaitOK{{Task: linkOf(t, "a")}, {Task: linkOf(t, "b")}},
 	}
 	var buf bytes.Buffer
 	require.NoError(t, args.MarshalCBOR(&buf))
@@ -136,7 +136,7 @@ func TestAcceptRoundTrip(t *testing.T) {
 
 	var js bytes.Buffer
 	require.NoError(t, args.MarshalDagJSON(&js))
-	require.Contains(t, js.String(), `"_put"`)
+	require.Contains(t, js.String(), `"_accept"`)
 	var argsJS stripe.AcceptArguments
 	require.NoError(t, argsJS.UnmarshalDagJSON(&js))
 	require.Equal(t, args, argsJS)
