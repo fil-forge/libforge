@@ -15,7 +15,9 @@ type RemoveOK = commands.Unit
 // Served by the upload service (subject = the space). The service deletes the
 // stripe's record from the space and releases each piece's claim on its
 // storage node, unless something else in the space still refers to the same
-// bytes on that node.
+// bytes on that node. Each release names this invocation as its cause and
+// carries the stripe's record in its metadata, so the node can check that the
+// space removed a stripe holding the piece (see blob.Release).
 //
 // Idempotent: removing a stripe the space does not hold, or has already
 // removed, succeeds. A successful receipt is final: afterwards the space

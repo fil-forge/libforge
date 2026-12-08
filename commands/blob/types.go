@@ -112,14 +112,14 @@ type RemoveArguments struct {
 // acceptances by (digest, space): release drops one space's claim, and the
 // node performs physical deletion only once no space claims the digest at
 // all. Cause proves the release originates from the space: it links the
-// `/blob/remove` task the release translates.
+// space's `/blob/remove` or `/stripe/remove` task.
 type ReleaseArguments struct {
 	Space  did.DID             `cborgen:"space" dagjsongen:"space"`
 	Digest multihash.Multihash `cborgen:"digest" dagjsongen:"digest"`
-	// Cause is the link to the `/blob/remove` task this release translates.
-	// The linked invocation MUST be present in the request container; the
-	// node verifies its subject equals Space and its digest equals Digest
-	// before dropping the claim.
+	// Cause is the link to the `/blob/remove` or `/stripe/remove` task this
+	// release translates. The linked invocation MUST be present in the
+	// request container; the node verifies its subject equals Space and that
+	// it covers Digest before dropping the claim (see Release).
 	Cause cid.Cid `cborgen:"cause" dagjsongen:"cause"`
 }
 
