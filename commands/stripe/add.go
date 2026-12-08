@@ -14,16 +14,18 @@ import (
 // node for each slot, and allocates each piece on its node without a digest,
 // as `/blob/add` does for a blob added by digest code. The receipt's
 // container carries, for each slot, the `/blob/allocate` invocation and
-// receipt, and the `/http/put` and `/blob/accept` invocations.
+// receipt and the `/http/put` invocation, and for the stripe the
+// `/stripe/accept` invocation the receipt promises.
 //
 // The invocation MUST carry a unique nonce. Every `/http/put` task of the
 // stripe is signed with one key derived from the `/stripe/add` task link, and
 // without a nonce two stripes of the same size and scheme would share it.
 //
 // The client sends each piece to its slot's address, hashing it as it goes,
-// and concludes each `/http/put`. The stripe is complete when every slot's
-// `/blob/accept` has succeeded. Its [Record] then exists, and the client
-// builds the same record from the digests it computed, with [RecordFor].
+// and concludes each `/http/put`. The service then runs the [Accept] task,
+// and the stripe is complete when that task succeeds. Its [Record] then
+// exists, and the client builds the same record from the digests it
+// computed, with [RecordFor].
 //
 // Besides the error names in this package, the invocation fails with
 // blob.UnsupportedDigestCodeErrorName when the digest code is one the service

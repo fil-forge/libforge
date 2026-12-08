@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/fil-forge/libforge/commands/stripe"
+	"github.com/fil-forge/ucantone/did"
 	"github.com/fil-forge/ucantone/ucan/promise"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
@@ -103,7 +104,7 @@ func TestSchemeRejectsInvalidUnion(t *testing.T) {
 }
 
 func TestAddOKRoundTrip(t *testing.T) {
-	in := stripe.AddOK{Site: []promise.AwaitOK{{Task: linkOf(t, "a")}, {Task: linkOf(t, "b")}}}
+	in := stripe.AddOK{Site: promise.AwaitOK{Task: linkOf(t, "a")}}
 
 	var buf bytes.Buffer
 	require.NoError(t, in.MarshalCBOR(&buf))
@@ -113,9 +114,45 @@ func TestAddOKRoundTrip(t *testing.T) {
 
 	var js bytes.Buffer
 	require.NoError(t, in.MarshalDagJSON(&js))
+	// One promise, not a list of them.
+	require.JSONEq(t, `{"site":{"await/ok":{"/":"`+in.Site.Task.String()+`"}}}`, js.String())
 	var outJS stripe.AddOK
 	require.NoError(t, outJS.UnmarshalDagJSON(&js))
 	require.Equal(t, in, outJS)
+}
+
+func TestAcceptRoundTrip(t *testing.T) {
+	space, err := did.Parse("did:web:space.example.com")
+	require.NoError(t, err)
+	args := stripe.AcceptArguments{
+		Space: space,
+		Put:   []promise.AwaitOK{{Task: linkOf(t, "a")}, {Task: linkOf(t, "b")}},
+	}
+	var buf bytes.Buffer
+	require.NoError(t, args.MarshalCBOR(&buf))
+	var argsOut stripe.AcceptArguments
+	require.NoError(t, argsOut.UnmarshalCBOR(&buf))
+	require.Equal(t, args, argsOut)
+
+	var js bytes.Buffer
+	require.NoError(t, args.MarshalDagJSON(&js))
+	require.Contains(t, js.String(), `"_put"`)
+	var argsJS stripe.AcceptArguments
+	require.NoError(t, argsJS.UnmarshalDagJSON(&js))
+	require.Equal(t, args, argsJS)
+
+	ok := stripe.AcceptOK{Stripe: linkOf(t, "s"), Site: []cid.Cid{linkOf(t, "x"), linkOf(t, "y")}}
+	buf.Reset()
+	require.NoError(t, ok.MarshalCBOR(&buf))
+	var okOut stripe.AcceptOK
+	require.NoError(t, okOut.UnmarshalCBOR(&buf))
+	require.Equal(t, ok, okOut)
+
+	js.Reset()
+	require.NoError(t, ok.MarshalDagJSON(&js))
+	var okJS stripe.AcceptOK
+	require.NoError(t, okJS.UnmarshalDagJSON(&js))
+	require.Equal(t, ok, okJS)
 }
 
 func TestRemoveArgumentsRoundTrip(t *testing.T) {
