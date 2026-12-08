@@ -44,21 +44,32 @@ type ReleaseOK = commands.Unit
 //     release's Digest as one of its pieces.
 //
 // A stripe that failed was never stored, so the space has no removal to
-// issue for it. Its cause is the `/stripe/accept` task that failed, and the
-// receipt of that task MUST ride in the request container too. The node
-// checks that:
+// issue for it. Its cause is the `/stripe/accept` task that failed. The
+// receipt of that task MUST ride in the request container too, and so MUST
+// the space's `/stripe/add` invocation with its proofs. The node checks that:
 //
-//   - the invocation and its receipt are validly signed by the issuer of the
-//     release, and the receipt is a failure;
+//   - the `/stripe/accept` and its receipt are validly signed by the issuer
+//     of the release, and the receipt is a failure;
 //   - the Space in the task's arguments is the release's Space;
 //   - the `/blob/accept` task that made the node's claim on the release's
-//     Digest for the Space is one of those the task's arguments name.
+//     Digest for the Space is one of those the task's arguments name;
+//   - the allocation that claim accepted names the `/stripe/add` in the
+//     container as its cause, and that invocation has the release's Space as
+//     its subject and a proof chain rooted at it.
 //
-// The last check ties the release to the space: the node accepted the piece
-// for a put into an allocation that names the space's `/stripe/add` as its
-// cause, so only a claim made for that stripe can be released. The container
-// MAY also hold the failed `/blob/accept` receipt of the node that refused
-// its piece, when there is one. The node does not require it.
+// The last two checks tie the release to the space. The `/stripe/accept` is
+// the upload service's own, so its list of accepts shows nothing by itself:
+// it could name the accept of any blob. The allocation shows what the space
+// asked for, so only a piece allocated for a stripe the space added can be
+// released this way. That the stripe failed is the upload service's to say.
+//
+// Both tasks are issued when the stripe is added, and the stripe may fail
+// much later. The node validates the `/stripe/add` as of the moment before
+// its expiry, and does not check the expiry of the `/stripe/accept`, whose
+// receipt shows that it ran.
+//
+// The container MAY also hold the failed `/blob/accept` receipt of the node
+// that refused its piece, when there is one. The node does not require it.
 //
 // The node rejects a release whose cause invocation is absent or is none of
 // these commands (UnknownCause), and one whose cause fails the checks above
@@ -88,8 +99,9 @@ var ErrUnknownCause = errors.New(UnknownCauseErrorName, "unknown cause invocatio
 // a `/blob/remove` of another digest, or a `/stripe/remove` whose stripe
 // record is missing from the release's metadata, has another link, or does
 // not list Digest. A `/stripe/accept` is not from the issuer of the release,
-// has no failure receipt in the request container, is for another space, or
-// does not name the `/blob/accept` task that made the node's claim.
+// has no failure receipt in the request container, is for another space,
+// does not name the `/blob/accept` task that made the node's claim, or comes
+// without the space's `/stripe/add` that the claim was allocated for.
 const InvalidCauseErrorName = "InvalidCause"
 
 var ErrInvalidCause = errors.New(InvalidCauseErrorName, "cause invocation does not match release arguments")

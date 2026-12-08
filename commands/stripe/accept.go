@@ -33,8 +33,9 @@ import (
 // service releases those pieces, unless something else in the space still
 // refers to the same bytes on that node: a node holds one claim for a space
 // on a digest, whatever shares it. Each release names this task as its cause
-// and carries this invocation and its receipt, so the node can check that
-// the stripe it accepted the piece for failed (see blob.Release).
+// and carries this invocation, its receipt and the space's `/stripe/add`, so
+// the node can check that the piece was allocated for a stripe the space
+// added and that the stripe failed (see blob.Release).
 var Accept = binding.Bind[*AcceptArguments, *AcceptOK](command.MustParse("/stripe/accept"))
 
 const (
