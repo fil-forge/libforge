@@ -91,9 +91,10 @@ type AddOK struct {
 type AcceptArguments struct {
 	// Space is the space the stripe is stored in.
 	Space did.DID `cborgen:"space" dagjsongen:"space"`
-	// Put holds a promise of each slot's `/http/put` task result, in slot
-	// order.
-	Put []promise.AwaitOK `cborgen:"_put" dagjsongen:"_put"`
+	// Accept holds a promise of each slot's `/blob/accept` task result, in
+	// slot order. Each of those tasks awaits the slot's `/http/put`, whose
+	// allocation names the `/stripe/add` as its cause.
+	Accept []promise.AwaitOK `cborgen:"_accept" dagjsongen:"_accept"`
 }
 
 // AcceptOK is the success result of the `/stripe/accept` command.
