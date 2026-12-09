@@ -46,4 +46,11 @@ func main() {
 		panic(err)
 	}
 	tag(cborFile)
+
+	// cbor-gen generates transparent structs only in tuple mode.
+	const cborTuplesFile = "../cbor_gen.tuples.go"
+	if err := cbg.WriteTupleEncodersToFile(cborTuplesFile, "sign", sign.StorageTermsID{}); err != nil {
+		panic(err)
+	}
+	tag(cborTuplesFile)
 }
