@@ -37,6 +37,13 @@ const (
 	// `/stripe/add` invocation has no nonce.
 	MissingNonceErrorName = "MissingNonce"
 
+	// InvalidExpirationErrorName is the stable receipt-failure name when a
+	// `/stripe/add` invocation has no expiry, or expires more than an hour
+	// after the executor receives it. The invocation can be sent again until
+	// it expires, and the executor keeps what it needs to answer it for that
+	// long.
+	InvalidExpirationErrorName = "InvalidExpiration"
+
 	// UnsupportedSchemeErrorName is the stable receipt-failure name when a
 	// `/stripe/add` names a scheme the executor does not support.
 	UnsupportedSchemeErrorName = "UnsupportedScheme"
