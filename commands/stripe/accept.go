@@ -55,4 +55,10 @@ const (
 	// StripeExpiredErrorName is the stable receipt-failure name when the
 	// stripe's allocations expired before the stripe was complete.
 	StripeExpiredErrorName = "StripeExpired"
+
+	// StripeExistsErrorName is the stable receipt-failure name when the
+	// space came to hold the stripe, from another add of the same data,
+	// after storage nodes had begun to accept the pieces of this one. The
+	// space holds the stripe; the pieces accepted for this add are released.
+	StripeExistsErrorName = "StripeExists"
 )
