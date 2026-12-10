@@ -35,6 +35,8 @@ func main() {
 		usage.HourEgress{},
 		usage.SpaceObjects{},
 		usage.HourObjects{},
+		usage.SpaceStored{},
+		usage.HourStored{},
 	}
 	const (
 		cborTuples = "../cbor_gen.tuples.go"

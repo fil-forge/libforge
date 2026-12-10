@@ -100,6 +100,44 @@ func (t *ReportArguments) MarshalDagJSON(w io.Writer) error {
 		return fmt.Errorf("writing array close for field t.Objects: %w", err)
 	}
 
+	written = true
+	if written {
+		if err := jw.WriteComma(); err != nil {
+			return err
+		}
+	}
+
+	// t.Stored ([]usage.SpaceStored) (slice)
+	if len("stored") > 8192 {
+		return fmt.Errorf("string in field \"stored\" was too long")
+	}
+	if err := jw.WriteString(string("stored")); err != nil {
+		return fmt.Errorf("writing string for field \"stored\": %w", err)
+	}
+	if err := jw.WriteObjectColon(); err != nil {
+		return err
+	}
+	if len(t.Stored) > 8192 {
+		return fmt.Errorf("slice value in field t.Stored was too long")
+	}
+
+	if err := jw.WriteArrayOpen(); err != nil {
+		return fmt.Errorf("writing array open for field t.Stored: %w", err)
+	}
+	for i, v := range t.Stored {
+		if i > 0 {
+			if err := jw.WriteComma(); err != nil {
+				return fmt.Errorf("writing comma for field t.Stored: %w", err)
+			}
+		}
+		if err := v.MarshalDagJSON(jw); err != nil {
+			return fmt.Errorf("marshaling field v: %w", err)
+		}
+	}
+	if err := jw.WriteArrayClose(); err != nil {
+		return fmt.Errorf("writing array close for field t.Stored: %w", err)
+	}
+
 	if err := jw.WriteObjectClose(); err != nil {
 		return err
 	}
@@ -217,6 +255,48 @@ func (t *ReportArguments) UnmarshalDagJSON(r io.Reader) (err error) {
 							}
 							if i == 8192-1 {
 								return fmt.Errorf("reading array for field t.Objects: slice too large")
+							}
+						}
+					}
+
+				}
+
+				// t.Stored ([]usage.SpaceStored) (slice)
+			case "stored":
+				{
+
+					if err := jr.ReadArrayOpen(); err != nil {
+						return fmt.Errorf("reading array open for field t.Stored: %w", err)
+					}
+
+					close, err := jr.PeekArrayClose()
+					if err != nil {
+						return fmt.Errorf("peeking array close for field t.Stored: %w", err)
+					}
+					if close {
+						if err := jr.ReadArrayClose(); err != nil {
+							return fmt.Errorf("reading array close for field t.Stored: %w", err)
+						}
+
+					} else {
+						for i := 0; i < 8192; i++ {
+							item := make([]SpaceStored, 1)
+
+							if err := item[0].UnmarshalDagJSON(jr); err != nil {
+								return fmt.Errorf("unmarshaling item[0]: %w", err)
+							}
+
+							t.Stored = append(t.Stored, item[0])
+
+							close, err := jr.ReadArrayCloseOrComma()
+							if err != nil {
+								return fmt.Errorf("reading array close or comma for field t.Stored: %w", err)
+							}
+							if close {
+								break
+							}
+							if i == 8192-1 {
+								return fmt.Errorf("reading array for field t.Stored: slice too large")
 							}
 						}
 					}

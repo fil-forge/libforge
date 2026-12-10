@@ -20,6 +20,9 @@ type ReportArguments struct {
 	// Objects is the object counts of the gateway's buckets, one entry for
 	// each bucket's space. A space appears at most once.
 	Objects []SpaceObjects `cborgen:"objects" dagjsongen:"objects"`
+	// Stored is the logical bytes the gateway's buckets hold, one entry for
+	// each bucket's space. A space appears at most once.
+	Stored []SpaceStored `cborgen:"stored" dagjsongen:"stored"`
 }
 
 // SpaceEgress is the egress of one space, by the hour.
@@ -83,6 +86,47 @@ type HourObjects struct {
 	// instant. It is not a count of deletes: a delete that leaves a delete
 	// marker adds an object. A service reads a space that has lost more than
 	// it gained as holding none.
+	Removed uint64
+}
+
+// SpaceStored is the stored bytes of one space, by the hour.
+//
+// It is tuple encoded, as [Space, Hours], so that a space's DID is sent once
+// however many hours it has.
+type SpaceStored struct {
+	// Space is the bucket's space.
+	Space did.DID
+	// Hours is the stored bytes as of each hour reported. An hour appears at
+	// most once.
+	Hours []HourStored
+}
+
+// HourStored is the stored bytes of one space as of one hour.
+//
+// The bytes are logical bytes: the size of each object as S3 bills it, with
+// no parity, extra copies or encryption overhead. Every version counts from
+// its commit until its delete. A part of a multipart upload counts from when
+// it is stored until it is replaced, left out at Complete, or aborted.
+//
+// The two counts are totals over the life of the space, which only grow, so
+// the service keeps the largest of each reported for the hour: an hour still
+// in progress is reported again as they grow. The bytes the space holds are
+// Added less Removed, read from the latest hour reported. An hour in which
+// nothing changed is not reported.
+//
+// It is tuple encoded, as [Hour, Added, Removed], because it repeats once
+// for each hour of each space and a map would carry its key names along with
+// it.
+type HourStored struct {
+	// Hour is the start of the hour, as a Unix timestamp in seconds. It is a
+	// whole number of hours.
+	Hour int64
+	// Added is the logical bytes the space has ever gained, as of the end of
+	// the hour or of the report if the hour is still in progress.
+	Added uint64
+	// Removed is the logical bytes the space has ever lost, as of the same
+	// instant. A service reads a space that has lost more than it gained as
+	// holding none.
 	Removed uint64
 }
 
