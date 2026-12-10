@@ -44,6 +44,17 @@ func TestDataSetCreateArgumentsWithoutTermsIDKeepWireFormat(t *testing.T) {
 	require.Nil(t, out.StorageTermsID)
 }
 
+// A storage terms ID goes on the wire as a 32-byte CBOR byte string under
+// the key "storageTermsId". The expected bytes were produced by the
+// hand-written codec that the generated one replaced.
+func TestDataSetCreateArgumentsWithTermsIDWireFormat(t *testing.T) {
+	const want = "a465706179656554abababababababababababababababababababab6764617461536574c2443ade68b1686d65746164617461a2646b65797382707769746849504653496e646578696e6766736f757263656676616c756573a266736f7572636565666f726765707769746849504653496e646578696e67606e73746f726167655465726d73496458200046f3d493c4c4978709079c8cf2494f691780c47f2e53d922b277d6d3aac587"
+	value, err := hex.DecodeString("0046f3d493c4c4978709079c8cf2494f691780c47f2e53d922b277d6d3aac587")
+	require.NoError(t, err)
+	got := encode(t, createArgs(&sign.StorageTermsID{Value: [32]byte(value)}))
+	require.Equal(t, want, hex.EncodeToString(got))
+}
+
 func TestDataSetCreateArgumentsTermsIDRoundTrip(t *testing.T) {
 	leadingZero, err := hex.DecodeString("0046f3d493c4c4978709079c8cf2494f691780c47f2e53d922b277d6d3aac587")
 	require.NoError(t, err)
