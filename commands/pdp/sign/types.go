@@ -58,12 +58,18 @@ type PieceProofs struct {
 // StorageTermsID is an FWSS storage terms ID, a bytes32 on chain. Value is
 // a fixed-size array, so an ID with leading zero bytes or an all-zero ID
 // keeps all 32 bytes. On the wire it is a 32-byte CBOR byte string, and a
-// byte string of any other length fails to decode. The package generates no
-// dag-json codec, so the dagjsongen tag on DataSetCreateArguments has no
-// effect; if dag-json is ever generated here, StorageTermsID needs its own
-// hand-written dag-json codec that writes a 32-byte bytes node.
+// byte string of any other length fails to decode. The transparent tag makes
+// cbor-gen encode the struct as its Value alone; cbor-gen supports that only
+// in tuple mode, hence the separate cbor_gen.tuples.go.
+//
+// MarshalCBOR panics on a nil *StorageTermsID. DataSetCreateArguments never
+// calls it on nil, because the field is omitempty.
+//
+// The package generates no dag-json codec, so the dagjsongen tag on
+// DataSetCreateArguments has no effect; if dag-json is ever generated here,
+// StorageTermsID must encode as a 32-byte bytes node.
 type StorageTermsID struct {
-	Value [32]byte
+	Value [32]byte `cborgen:"transparent"`
 }
 
 // DataSetCreateArguments are the arguments for /pdp/sign/dataset/create.
