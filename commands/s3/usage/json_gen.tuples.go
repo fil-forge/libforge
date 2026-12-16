@@ -493,14 +493,14 @@ func (t *HourObjects) UnmarshalDagJSON(r io.Reader) (err error) {
 	return nil
 }
 
-func (t *SpaceStored) MarshalDagJSON(w io.Writer) error {
+func (t *SpaceStorage) MarshalDagJSON(w io.Writer) error {
 	jw := jsg.NewDagJsonWriter(w)
 	if t == nil {
 		err := jw.WriteNull()
 		return err
 	}
 	if err := jw.WriteArrayOpen(); err != nil {
-		return fmt.Errorf("writing array open for field SpaceStored: %w", err)
+		return fmt.Errorf("writing array open for field SpaceStorage: %w", err)
 	}
 
 	// t.Space (did.DID) (struct)
@@ -511,7 +511,7 @@ func (t *SpaceStored) MarshalDagJSON(w io.Writer) error {
 		return fmt.Errorf("writing comma for field Hours: %w", err)
 	}
 
-	// t.Hours ([]usage.HourStored) (slice)
+	// t.Hours ([]usage.HourStorage) (slice)
 	if len(t.Hours) > 8192 {
 		return fmt.Errorf("slice value in field t.Hours was too long")
 	}
@@ -534,13 +534,13 @@ func (t *SpaceStored) MarshalDagJSON(w io.Writer) error {
 	}
 
 	if err := jw.WriteArrayClose(); err != nil {
-		return fmt.Errorf("writing array close for field SpaceStored: %w", err)
+		return fmt.Errorf("writing array close for field SpaceStorage: %w", err)
 	}
 	return nil
 }
 
-func (t *SpaceStored) UnmarshalDagJSON(r io.Reader) (err error) {
-	*t = SpaceStored{}
+func (t *SpaceStorage) UnmarshalDagJSON(r io.Reader) (err error) {
+	*t = SpaceStorage{}
 
 	jr := jsg.NewDagJsonReader(r)
 	defer func() {
@@ -549,11 +549,11 @@ func (t *SpaceStored) UnmarshalDagJSON(r io.Reader) (err error) {
 		}
 	}()
 	if err := jr.ReadArrayOpen(); err != nil {
-		return fmt.Errorf("reading array open for field SpaceStored: %w", err)
+		return fmt.Errorf("reading array open for field SpaceStorage: %w", err)
 	}
 	close, err := jr.PeekArrayClose()
 	if err != nil {
-		return fmt.Errorf("peeking array close for field SpaceStored: %w", err)
+		return fmt.Errorf("peeking array close for field SpaceStorage: %w", err)
 	}
 	if close {
 		return fmt.Errorf("json input has too few fields 0 < 2")
@@ -568,14 +568,14 @@ func (t *SpaceStored) UnmarshalDagJSON(r io.Reader) (err error) {
 		{
 			close, err := jr.ReadArrayCloseOrComma()
 			if err != nil {
-				return fmt.Errorf("reading array close or comma for field SpaceStored: %w", err)
+				return fmt.Errorf("reading array close or comma for field SpaceStorage: %w", err)
 			}
 			if close {
 				return fmt.Errorf("json input has too few fields 1 < 2")
 			}
 		}
 
-		// t.Hours ([]usage.HourStored) (slice)
+		// t.Hours ([]usage.HourStorage) (slice)
 
 		{
 
@@ -594,7 +594,7 @@ func (t *SpaceStored) UnmarshalDagJSON(r io.Reader) (err error) {
 
 			} else {
 				for i := 0; i < 8192; i++ {
-					item := make([]HourStored, 1)
+					item := make([]HourStorage, 1)
 
 					if err := item[0].UnmarshalDagJSON(jr); err != nil {
 						return fmt.Errorf("unmarshaling item[0]: %w", err)
@@ -617,20 +617,20 @@ func (t *SpaceStored) UnmarshalDagJSON(r io.Reader) (err error) {
 
 		}
 		if err := jr.ReadArrayClose(); err != nil {
-			return fmt.Errorf("reading array close for field SpaceStored: %w", err)
+			return fmt.Errorf("reading array close for field SpaceStorage: %w", err)
 		}
 	}
 	return nil
 }
 
-func (t *HourStored) MarshalDagJSON(w io.Writer) error {
+func (t *HourStorage) MarshalDagJSON(w io.Writer) error {
 	jw := jsg.NewDagJsonWriter(w)
 	if t == nil {
 		err := jw.WriteNull()
 		return err
 	}
 	if err := jw.WriteArrayOpen(); err != nil {
-		return fmt.Errorf("writing array open for field HourStored: %w", err)
+		return fmt.Errorf("writing array open for field HourStorage: %w", err)
 	}
 
 	// t.Hour (int64) (int64)
@@ -660,13 +660,13 @@ func (t *HourStored) MarshalDagJSON(w io.Writer) error {
 	}
 
 	if err := jw.WriteArrayClose(); err != nil {
-		return fmt.Errorf("writing array close for field HourStored: %w", err)
+		return fmt.Errorf("writing array close for field HourStorage: %w", err)
 	}
 	return nil
 }
 
-func (t *HourStored) UnmarshalDagJSON(r io.Reader) (err error) {
-	*t = HourStored{}
+func (t *HourStorage) UnmarshalDagJSON(r io.Reader) (err error) {
+	*t = HourStorage{}
 
 	jr := jsg.NewDagJsonReader(r)
 	defer func() {
@@ -675,11 +675,11 @@ func (t *HourStored) UnmarshalDagJSON(r io.Reader) (err error) {
 		}
 	}()
 	if err := jr.ReadArrayOpen(); err != nil {
-		return fmt.Errorf("reading array open for field HourStored: %w", err)
+		return fmt.Errorf("reading array open for field HourStorage: %w", err)
 	}
 	close, err := jr.PeekArrayClose()
 	if err != nil {
-		return fmt.Errorf("peeking array close for field HourStored: %w", err)
+		return fmt.Errorf("peeking array close for field HourStorage: %w", err)
 	}
 	if close {
 		return fmt.Errorf("json input has too few fields 0 < 3")
@@ -699,7 +699,7 @@ func (t *HourStored) UnmarshalDagJSON(r io.Reader) (err error) {
 		{
 			close, err := jr.ReadArrayCloseOrComma()
 			if err != nil {
-				return fmt.Errorf("reading array close or comma for field HourStored: %w", err)
+				return fmt.Errorf("reading array close or comma for field HourStorage: %w", err)
 			}
 			if close {
 				return fmt.Errorf("json input has too few fields 1 < 3")
@@ -720,7 +720,7 @@ func (t *HourStored) UnmarshalDagJSON(r io.Reader) (err error) {
 		{
 			close, err := jr.ReadArrayCloseOrComma()
 			if err != nil {
-				return fmt.Errorf("reading array close or comma for field HourStored: %w", err)
+				return fmt.Errorf("reading array close or comma for field HourStorage: %w", err)
 			}
 			if close {
 				return fmt.Errorf("json input has too few fields 2 < 3")
@@ -739,7 +739,7 @@ func (t *HourStored) UnmarshalDagJSON(r io.Reader) (err error) {
 
 		}
 		if err := jr.ReadArrayClose(); err != nil {
-			return fmt.Errorf("reading array close for field HourStored: %w", err)
+			return fmt.Errorf("reading array close for field HourStorage: %w", err)
 		}
 	}
 	return nil

@@ -456,9 +456,9 @@ func (t *HourObjects) UnmarshalCBOR(r io.Reader) (err error) {
 	return nil
 }
 
-var lengthBufSpaceStored = []byte{130}
+var lengthBufSpaceStorage = []byte{130}
 
-func (t *SpaceStored) MarshalCBOR(w io.Writer) error {
+func (t *SpaceStorage) MarshalCBOR(w io.Writer) error {
 	if t == nil {
 		_, err := w.Write(cbg.CborNull)
 		return err
@@ -466,7 +466,7 @@ func (t *SpaceStored) MarshalCBOR(w io.Writer) error {
 
 	cw := cbg.NewCborWriter(w)
 
-	if _, err := cw.Write(lengthBufSpaceStored); err != nil {
+	if _, err := cw.Write(lengthBufSpaceStorage); err != nil {
 		return err
 	}
 
@@ -475,7 +475,7 @@ func (t *SpaceStored) MarshalCBOR(w io.Writer) error {
 		return err
 	}
 
-	// t.Hours ([]usage.HourStored) (slice)
+	// t.Hours ([]usage.HourStorage) (slice)
 	if len(t.Hours) > 8192 {
 		return xerrors.Errorf("Slice value in field t.Hours was too long")
 	}
@@ -492,8 +492,8 @@ func (t *SpaceStored) MarshalCBOR(w io.Writer) error {
 	return nil
 }
 
-func (t *SpaceStored) UnmarshalCBOR(r io.Reader) (err error) {
-	*t = SpaceStored{}
+func (t *SpaceStorage) UnmarshalCBOR(r io.Reader) (err error) {
+	*t = SpaceStorage{}
 
 	cr := cbg.NewCborReader(r)
 
@@ -524,7 +524,7 @@ func (t *SpaceStored) UnmarshalCBOR(r io.Reader) (err error) {
 		}
 
 	}
-	// t.Hours ([]usage.HourStored) (slice)
+	// t.Hours ([]usage.HourStorage) (slice)
 
 	maj, extra, err = cr.ReadHeader()
 	if err != nil {
@@ -540,7 +540,7 @@ func (t *SpaceStored) UnmarshalCBOR(r io.Reader) (err error) {
 	}
 
 	if extra > 0 {
-		t.Hours = make([]HourStored, extra)
+		t.Hours = make([]HourStorage, extra)
 	}
 
 	for i := 0; i < int(extra); i++ {
@@ -565,9 +565,9 @@ func (t *SpaceStored) UnmarshalCBOR(r io.Reader) (err error) {
 	return nil
 }
 
-var lengthBufHourStored = []byte{131}
+var lengthBufHourStorage = []byte{131}
 
-func (t *HourStored) MarshalCBOR(w io.Writer) error {
+func (t *HourStorage) MarshalCBOR(w io.Writer) error {
 	if t == nil {
 		_, err := w.Write(cbg.CborNull)
 		return err
@@ -575,7 +575,7 @@ func (t *HourStored) MarshalCBOR(w io.Writer) error {
 
 	cw := cbg.NewCborWriter(w)
 
-	if _, err := cw.Write(lengthBufHourStored); err != nil {
+	if _, err := cw.Write(lengthBufHourStorage); err != nil {
 		return err
 	}
 
@@ -605,8 +605,8 @@ func (t *HourStored) MarshalCBOR(w io.Writer) error {
 	return nil
 }
 
-func (t *HourStored) UnmarshalCBOR(r io.Reader) (err error) {
-	*t = HourStored{}
+func (t *HourStorage) UnmarshalCBOR(r io.Reader) (err error) {
+	*t = HourStorage{}
 
 	cr := cbg.NewCborReader(r)
 

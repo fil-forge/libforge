@@ -20,9 +20,9 @@ type ReportArguments struct {
 	// Objects is the object counts of the gateway's buckets, one entry for
 	// each bucket's space. A space appears at most once.
 	Objects []SpaceObjects `cborgen:"objects" dagjsongen:"objects"`
-	// Stored is the logical bytes the gateway's buckets hold, one entry for
+	// Storage is the logical bytes the gateway's buckets hold, one entry for
 	// each bucket's space. A space appears at most once.
-	Stored []SpaceStored `cborgen:"stored" dagjsongen:"stored"`
+	Storage []SpaceStorage `cborgen:"storage" dagjsongen:"storage"`
 }
 
 // SpaceEgress is the egress of one space, by the hour.
@@ -89,19 +89,19 @@ type HourObjects struct {
 	Removed uint64
 }
 
-// SpaceStored is the stored bytes of one space, by the hour.
+// SpaceStorage is the stored bytes of one space, by the hour.
 //
 // It is tuple encoded, as [Space, Hours], so that a space's DID is sent once
 // however many hours it has.
-type SpaceStored struct {
+type SpaceStorage struct {
 	// Space is the bucket's space.
 	Space did.DID
 	// Hours is the stored bytes as of each hour reported. An hour appears at
 	// most once.
-	Hours []HourStored
+	Hours []HourStorage
 }
 
-// HourStored is the stored bytes of one space as of one hour.
+// HourStorage is the stored bytes of one space as of one hour.
 //
 // The bytes are logical bytes: the size of each object as S3 bills it, with
 // no parity, extra copies or encryption overhead. Every version counts from
@@ -117,7 +117,7 @@ type SpaceStored struct {
 // It is tuple encoded, as [Hour, Added, Removed], because it repeats once
 // for each hour of each space and a map would carry its key names along with
 // it.
-type HourStored struct {
+type HourStorage struct {
 	// Hour is the start of the hour, as a Unix timestamp in seconds. It is a
 	// whole number of hours.
 	Hour int64
