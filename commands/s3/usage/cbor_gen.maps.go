@@ -28,7 +28,7 @@ func (t *ReportArguments) MarshalCBOR(w io.Writer) error {
 
 	cw := cbg.NewCborWriter(w)
 
-	if _, err := cw.Write([]byte{162}); err != nil {
+	if _, err := cw.Write([]byte{163}); err != nil {
 		return err
 	}
 
@@ -78,6 +78,32 @@ func (t *ReportArguments) MarshalCBOR(w io.Writer) error {
 		return err
 	}
 	for _, v := range t.Objects {
+		if err := v.MarshalCBOR(cw); err != nil {
+			return err
+		}
+
+	}
+
+	// t.Storage ([]usage.SpaceStorage) (slice)
+	if len("storage") > 8192 {
+		return xerrors.Errorf("Value in field \"storage\" was too long")
+	}
+
+	if err := cw.WriteMajorTypeHeader(cbg.MajTextString, uint64(len("storage"))); err != nil {
+		return err
+	}
+	if _, err := cw.WriteString(string("storage")); err != nil {
+		return err
+	}
+
+	if len(t.Storage) > 8192 {
+		return xerrors.Errorf("Slice value in field t.Storage was too long")
+	}
+
+	if err := cw.WriteMajorTypeHeader(cbg.MajArray, uint64(len(t.Storage))); err != nil {
+		return err
+	}
+	for _, v := range t.Storage {
 		if err := v.MarshalCBOR(cw); err != nil {
 			return err
 		}
@@ -199,6 +225,45 @@ func (t *ReportArguments) UnmarshalCBOR(r io.Reader) (err error) {
 
 						if err := t.Objects[i].UnmarshalCBOR(cr); err != nil {
 							return xerrors.Errorf("unmarshaling t.Objects[i]: %w", err)
+						}
+
+					}
+
+				}
+			}
+			// t.Storage ([]usage.SpaceStorage) (slice)
+		case "storage":
+
+			maj, extra, err = cr.ReadHeader()
+			if err != nil {
+				return err
+			}
+
+			if extra > 8192 {
+				return fmt.Errorf("t.Storage: array too large (%d)", extra)
+			}
+
+			if maj != cbg.MajArray {
+				return fmt.Errorf("expected cbor array")
+			}
+
+			if extra > 0 {
+				t.Storage = make([]SpaceStorage, extra)
+			}
+
+			for i := 0; i < int(extra); i++ {
+				{
+					var maj byte
+					var extra uint64
+					var err error
+					_ = maj
+					_ = extra
+					_ = err
+
+					{
+
+						if err := t.Storage[i].UnmarshalCBOR(cr); err != nil {
+							return xerrors.Errorf("unmarshaling t.Storage[i]: %w", err)
 						}
 
 					}

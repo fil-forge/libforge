@@ -66,15 +66,22 @@ func TestReportArgumentsRoundTrip(t *testing.T) {
 				{Hour: 1795600800, Added: 120431, Removed: 88012},
 			}},
 		},
+		Storage: []usage.SpaceStorage{
+			{Space: b, Hours: []usage.HourStorage{
+				{Hour: 1795604400, Added: 10737418240, Removed: 5368709120},
+			}},
+		},
 	}
-	// The entries are tuples: [space, [[hour, bytes], ...]] and
-	// [space, [[hour, added, removed], ...]].
+	// The entries are tuples: [space, [[hour, bytes], ...]] for egress and
+	// [space, [[hour, added, removed], ...]] for objects and stored bytes.
 	require.Equal(t,
 		`{"egress":[`+
 			`["`+spaceA+`",[[1795600800,5368709120],[1795604400,1048576]]],`+
 			`["`+spaceB+`",[[1795600800,4096]]]`+
 			`],"objects":[`+
 			`["`+spaceA+`",[[1795600800,120431,88012]]]`+
+			`],"storage":[`+
+			`["`+spaceB+`",[[1795604400,10737418240,5368709120]]]`+
 			`]}`,
 		roundTrip(t, in))
 }
@@ -87,6 +94,17 @@ func TestReportArgumentsWithoutObjects(t *testing.T) {
 		`{"egress":[["`+spaceA+`",[[1795600800,4096]]]]}`))))
 	require.Len(t, out.Egress, 1)
 	require.Empty(t, out.Objects)
+}
+
+// A report from a gateway that sends no stored bytes, as one written before
+// the field existed does, reads as a report with none.
+func TestReportArgumentsWithoutStorage(t *testing.T) {
+	var out usage.ReportArguments
+	require.NoError(t, out.UnmarshalDagJSON(bytes.NewReader([]byte(
+		`{"egress":[["`+spaceA+`",[[1795600800,4096]]]],"objects":[["`+spaceA+`",[[1795600800,2,1]]]]}`))))
+	require.Len(t, out.Egress, 1)
+	require.Len(t, out.Objects, 1)
+	require.Empty(t, out.Storage)
 }
 
 func TestReportOKRoundTrip(t *testing.T) {
@@ -136,5 +154,12 @@ func TestReportArgumentsRefusesTooManyEntries(t *testing.T) {
 	require.Error(t, in.MarshalCBOR(io.Discard))
 
 	in = &usage.ReportArguments{Objects: make([]usage.SpaceObjects, usage.MaxSpaces+1)}
+	require.Error(t, in.MarshalCBOR(io.Discard))
+
+	stored := make([]usage.HourStorage, usage.MaxHours+1)
+	in = &usage.ReportArguments{Storage: []usage.SpaceStorage{{Space: a, Hours: stored}}}
+	require.Error(t, in.MarshalCBOR(io.Discard))
+
+	in = &usage.ReportArguments{Storage: make([]usage.SpaceStorage, usage.MaxSpaces+1)}
 	require.Error(t, in.MarshalCBOR(io.Discard))
 }
