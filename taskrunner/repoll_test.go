@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.uber.org/zap/zaptest"
 
@@ -14,11 +15,27 @@ import (
 )
 
 // beforeRelease calls a hook once, before the next lease release sent on its
-// own.
+// own, and another once, after the next statement that takes a lease for a
+// Run caller has answered.
 type beforeRelease struct {
 	taskrunner.DB
-	mu   sync.Mutex
-	hook func()
+	mu        sync.Mutex
+	hook      func()
+	afterTake func()
+}
+
+func (d *beforeRelease) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	row := d.DB.QueryRow(ctx, sql, args...)
+	if strings.Contains(sql, "LEFT JOIN claimed ON true") {
+		d.mu.Lock()
+		after := d.afterTake
+		d.afterTake = nil
+		d.mu.Unlock()
+		if after != nil {
+			return pausedRow{Row: row, after: after}
+		}
+	}
+	return row
 }
 
 func (d *beforeRelease) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
@@ -143,5 +160,39 @@ func TestATaskSubmittedAsAWorkerLetsGoRunsWithoutWaitingForThePollTimer(t *testi
 		awaitTask(t, f, id)
 	case <-time.After(repollWithin):
 		t.Fatal("the worker never released the first task's lease")
+	}
+}
+
+// A task submitted to a subject just after a Run caller's lease on it lands,
+// before the caller has its hold in hand, is passed over like any submitted
+// later, and the caller's release polls again for it too.
+func TestATaskSubmittedAsARunCallerTakesItsLeaseRunsWhenTheCallerLetsGo(t *testing.T) {
+	f, db := newRepollFixture(t)
+	f.handle(t, qTop, "step", func(context.Context, *taskrunner.Exec, taskrunner.Task) ([]byte, error) {
+		return nil, nil
+	})
+	f.start(t)
+	ctx := waitCtx(t)
+
+	behind := make(chan taskrunner.TaskID, 1)
+	db.mu.Lock()
+	db.afterTake = func() {
+		id, err := f.r.Submit(ctx, taskrunner.Spec{Queue: qTop, Subject: "s", Action: "step"})
+		if err != nil {
+			t.Error(err)
+		}
+		// Let the submit's poll pass over the leased subject.
+		time.Sleep(100 * time.Millisecond)
+		behind <- id
+	}
+	db.mu.Unlock()
+	if _, err := f.r.Run(ctx, taskrunner.Spec{Queue: qTop, Subject: "s", Action: "step"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-behind:
+		awaitTask(t, f, id)
+	default:
+		t.Fatal("the Run caller took no lease")
 	}
 }

@@ -278,6 +278,9 @@ func (r *Runner) tryLease(ctx context.Context, q *queue, subject string, age tre
 	var holderID *uuid.UUID
 	takeCtx, cancel := r.takeCtx(ctx)
 	defer cancel()
+	// Read before the take, so a task submitted once the lease is visible
+	// moves the count the hold carries (hold.asked).
+	asked := q.asked.Load()
 	sent := time.Now()
 	err := r.db.QueryRow(takeCtx, `
 WITH taken AS (
@@ -300,7 +303,7 @@ SELECT false, false, tree_created, tree_id FROM `+q.leases+`
 		// The holder committed after this statement's snapshot was taken.
 		return nil, nil, nil
 	case err != nil:
-		return nil, nil, r.failedTake(ctx, takeCtx, q, subject, token, err)
+		return nil, nil, r.failedTake(ctx, takeCtx, q, subject, token, asked, err)
 	}
 	if !taken {
 		return nil, &treeAge{*holderCreated, *holderID}, nil
@@ -309,7 +312,7 @@ SELECT false, false, tree_created, tree_id FROM `+q.leases+`
 		// The row existed and had expired: its owner stopped renewing.
 		r.metrics.observeTakeover(ctx, q)
 	}
-	h := &hold{q: q, subject: subject, token: token, age: age, asked: q.asked.Load()}
+	h := &hold{q: q, subject: subject, token: token, age: age, asked: asked}
 	h.extend(sent, r.opts.LeaseTTL)
 	r.mu.Lock()
 	r.holds[token] = h
@@ -353,6 +356,9 @@ func (r *Runner) takeTurn(ctx context.Context, q *queue, subject string, age tre
 		attempts           *int
 		node               *string
 	}
+	// Read before the take, so a task submitted once the lease is visible
+	// moves the count the hold carries (hold.asked).
+	asked := q.asked.Load()
 	sent := time.Now()
 	takeCtx, cancel := r.takeCtx(ctx)
 	defer cancel()
@@ -403,7 +409,7 @@ FROM (SELECT 1) one LEFT JOIN next ON true LEFT JOIN claimed ON true`,
 	if err != nil {
 		// A claim the statement made stays: the task keeps its started time
 		// but stays pending, for whoever takes the lease next.
-		return nil, nil, nil, r.failedTake(ctx, takeCtx, q, subject, token, err)
+		return nil, nil, nil, r.failedTake(ctx, takeCtx, q, subject, token, asked, err)
 	}
 	if !taken {
 		switch {
@@ -419,7 +425,7 @@ FROM (SELECT 1) one LEFT JOIN next ON true LEFT JOIN claimed ON true`,
 	if tookOver {
 		r.metrics.observeTakeover(ctx, q)
 	}
-	h := &hold{q: q, subject: subject, token: token, age: age, releaseOnCommit: true, asked: q.asked.Load()}
+	h := &hold{q: q, subject: subject, token: token, age: age, releaseOnCommit: true, asked: asked}
 	h.extend(sent, r.opts.LeaseTTL)
 	r.mu.Lock()
 	r.holds[token] = h
@@ -462,14 +468,14 @@ func (r *Runner) takeCtx(ctx context.Context) (context.Context, context.CancelFu
 // connection may still be running on the server and land after the delete,
 // and that lease expires on its own. When the caller's ctx has ended, the
 // error wraps ctx's error, with the take's own error beside it.
-func (r *Runner) failedTake(ctx, takeCtx context.Context, q *queue, subject string, token uuid.UUID, err error) error {
+func (r *Runner) failedTake(ctx, takeCtx context.Context, q *queue, subject string, token uuid.UUID, asked uint64, err error) error {
 	tag, derr := r.db.Exec(takeCtx, `DELETE FROM `+q.leases+` WHERE subject = $1 AND owner = $2`, subject, token)
 	switch {
 	case derr != nil:
 		r.log.Warn("drop a lease a failed take may have written; it expires on its own",
 			zapSubject(q.name, subject), zapErr(derr))
 	case tag.RowsAffected() > 0:
-		r.wakeReleased(&hold{q: q, subject: subject, asked: q.asked.Load()})
+		r.wakeReleased(&hold{q: q, subject: subject, asked: asked})
 	}
 	if cerr := ctx.Err(); cerr != nil {
 		return fmt.Errorf("take lease %s/%s: %w (take: %v)", q.name, subject, cerr, err)
