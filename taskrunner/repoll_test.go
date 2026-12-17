@@ -15,13 +15,29 @@ import (
 )
 
 // beforeRelease calls a hook once, before the next lease release sent on its
-// own, and another once, after the next statement that takes a lease for a
-// Run caller has answered.
+// own, another once, after the next statement that takes a lease for a Run
+// caller has answered, a third once, before the next poll for due tasks is
+// sent, and a fourth once, after the next Run caller's task is inserted.
 type beforeRelease struct {
 	taskrunner.DB
-	mu        sync.Mutex
-	hook      func()
-	afterTake func()
+	mu          sync.Mutex
+	hook        func()
+	afterTake   func()
+	beforePoll  func()
+	afterInsert func()
+}
+
+func (d *beforeRelease) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if strings.Contains(sql, "SELECT d.subject FROM") {
+		d.mu.Lock()
+		before := d.beforePoll
+		d.beforePoll = nil
+		d.mu.Unlock()
+		if before != nil {
+			before()
+		}
+	}
+	return d.DB.Query(ctx, sql, args...)
 }
 
 func (d *beforeRelease) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
@@ -30,6 +46,15 @@ func (d *beforeRelease) QueryRow(ctx context.Context, sql string, args ...any) p
 		d.mu.Lock()
 		after := d.afterTake
 		d.afterTake = nil
+		d.mu.Unlock()
+		if after != nil {
+			return pausedRow{Row: row, after: after}
+		}
+	}
+	if strings.Contains(sql, "RETURNING seq, created") {
+		d.mu.Lock()
+		after := d.afterInsert
+		d.afterInsert = nil
 		d.mu.Unlock()
 		if after != nil {
 			return pausedRow{Row: row, after: after}
@@ -194,5 +219,58 @@ func TestATaskSubmittedAsARunCallerTakesItsLeaseRunsWhenTheCallerLetsGo(t *testi
 		awaitTask(t, f, id)
 	default:
 		t.Fatal("the Run caller took no lease")
+	}
+}
+
+// A task can be submitted behind a Run caller's own before the caller takes
+// its subject's lease, and the poll its submit asks for run once the lease
+// is in place and pass over the subject. The caller's release polls again
+// for it.
+func TestAPollThatRunsAsARunCallerTakesItsLeaseIsRunAgainWhenTheCallerLetsGo(t *testing.T) {
+	f, db := newRepollFixture(t)
+	f.handle(t, qTop, "step", func(context.Context, *taskrunner.Exec, taskrunner.Task) ([]byte, error) {
+		return nil, nil
+	})
+	f.start(t)
+	ctx := waitCtx(t)
+	// The runner's first poll, made as it starts, is over.
+	time.Sleep(200 * time.Millisecond)
+
+	// The task is submitted once the caller's own is queued, and the poll
+	// that asks for waits until the caller's lease is in.
+	polling, leased := make(chan struct{}), make(chan struct{})
+	behind := make(chan taskrunner.TaskID, 1)
+	db.mu.Lock()
+	db.afterInsert = func() {
+		id, err := f.r.Submit(ctx, taskrunner.Spec{Queue: qTop, Subject: "s", Action: "step"})
+		if err != nil {
+			t.Error(err)
+		}
+		behind <- id
+		select {
+		case <-polling:
+		case <-ctx.Done():
+			t.Error("the submit asked for no poll")
+		}
+	}
+	db.beforePoll = func() {
+		close(polling)
+		<-leased
+	}
+	db.afterTake = func() {
+		close(leased)
+		// Let the poll pass over the leased subject.
+		time.Sleep(100 * time.Millisecond)
+	}
+	db.mu.Unlock()
+
+	if _, err := f.r.Run(ctx, taskrunner.Spec{Queue: qTop, Subject: "s", Action: "step"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-behind:
+		awaitTask(t, f, id)
+	default:
+		t.Fatal("the Run caller queued no task")
 	}
 }

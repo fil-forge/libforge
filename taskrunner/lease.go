@@ -21,10 +21,10 @@ type hold struct {
 	subject string
 	token   uuid.UUID
 	age     treeAge
-	// asked is the queue's count of polls asked for when the lease was
-	// taken. If it has moved by the release, a poll in between may have
-	// passed over a task due on this subject, and the release polls again.
-	asked uint64
+	// polls is the queue's count of polls from before the lease was taken.
+	// If it has moved by the release, a poll in between may have passed over
+	// a task due on this subject, and the release polls again (queue.polls).
+	polls uint64
 	// lost is set when the lease is found taken over or expired. Nothing more
 	// may run under it. Set it with lose, which also stops a running handler.
 	lost atomic.Bool
@@ -278,9 +278,9 @@ func (r *Runner) tryLease(ctx context.Context, q *queue, subject string, age tre
 	var holderID *uuid.UUID
 	takeCtx, cancel := r.takeCtx(ctx)
 	defer cancel()
-	// Read before the take, so a task submitted once the lease is visible
-	// moves the count the hold carries (hold.asked).
-	asked := q.asked.Load()
+	// Read before the take, so any poll that can see the lease moves the
+	// count the hold carries (hold.polls).
+	polls := q.polls.Load()
 	sent := time.Now()
 	err := r.db.QueryRow(takeCtx, `
 WITH taken AS (
@@ -303,7 +303,7 @@ SELECT false, false, tree_created, tree_id FROM `+q.leases+`
 		// The holder committed after this statement's snapshot was taken.
 		return nil, nil, nil
 	case err != nil:
-		return nil, nil, r.failedTake(ctx, takeCtx, q, subject, token, asked, err)
+		return nil, nil, r.failedTake(ctx, takeCtx, q, subject, token, polls, err)
 	}
 	if !taken {
 		return nil, &treeAge{*holderCreated, *holderID}, nil
@@ -312,7 +312,7 @@ SELECT false, false, tree_created, tree_id FROM `+q.leases+`
 		// The row existed and had expired: its owner stopped renewing.
 		r.metrics.observeTakeover(ctx, q)
 	}
-	h := &hold{q: q, subject: subject, token: token, age: age, asked: asked}
+	h := &hold{q: q, subject: subject, token: token, age: age, polls: polls}
 	h.extend(sent, r.opts.LeaseTTL)
 	r.mu.Lock()
 	r.holds[token] = h
@@ -356,9 +356,9 @@ func (r *Runner) takeTurn(ctx context.Context, q *queue, subject string, age tre
 		attempts           *int
 		node               *string
 	}
-	// Read before the take, so a task submitted once the lease is visible
-	// moves the count the hold carries (hold.asked).
-	asked := q.asked.Load()
+	// Read before the take, so any poll that can see the lease moves the
+	// count the hold carries (hold.polls).
+	polls := q.polls.Load()
 	sent := time.Now()
 	takeCtx, cancel := r.takeCtx(ctx)
 	defer cancel()
@@ -409,7 +409,7 @@ FROM (SELECT 1) one LEFT JOIN next ON true LEFT JOIN claimed ON true`,
 	if err != nil {
 		// A claim the statement made stays: the task keeps its started time
 		// but stays pending, for whoever takes the lease next.
-		return nil, nil, nil, r.failedTake(ctx, takeCtx, q, subject, token, asked, err)
+		return nil, nil, nil, r.failedTake(ctx, takeCtx, q, subject, token, polls, err)
 	}
 	if !taken {
 		switch {
@@ -425,7 +425,7 @@ FROM (SELECT 1) one LEFT JOIN next ON true LEFT JOIN claimed ON true`,
 	if tookOver {
 		r.metrics.observeTakeover(ctx, q)
 	}
-	h := &hold{q: q, subject: subject, token: token, age: age, releaseOnCommit: true, asked: asked}
+	h := &hold{q: q, subject: subject, token: token, age: age, releaseOnCommit: true, polls: polls}
 	h.extend(sent, r.opts.LeaseTTL)
 	r.mu.Lock()
 	r.holds[token] = h
@@ -468,14 +468,14 @@ func (r *Runner) takeCtx(ctx context.Context) (context.Context, context.CancelFu
 // connection may still be running on the server and land after the delete,
 // and that lease expires on its own. When the caller's ctx has ended, the
 // error wraps ctx's error, with the take's own error beside it.
-func (r *Runner) failedTake(ctx, takeCtx context.Context, q *queue, subject string, token uuid.UUID, asked uint64, err error) error {
+func (r *Runner) failedTake(ctx, takeCtx context.Context, q *queue, subject string, token uuid.UUID, polls uint64, err error) error {
 	tag, derr := r.db.Exec(takeCtx, `DELETE FROM `+q.leases+` WHERE subject = $1 AND owner = $2`, subject, token)
 	switch {
 	case derr != nil:
 		r.log.Warn("drop a lease a failed take may have written; it expires on its own",
 			zapSubject(q.name, subject), zapErr(derr))
 	case tag.RowsAffected() > 0:
-		r.wakeReleased(&hold{q: q, subject: subject, asked: asked})
+		r.wakeReleased(&hold{q: q, subject: subject, polls: polls})
 	}
 	if cerr := ctx.Err(); cerr != nil {
 		return fmt.Errorf("take lease %s/%s: %w (take: %v)", q.name, subject, cerr, err)
@@ -525,11 +525,11 @@ func (r *Runner) releasedInCommit(h *hold) {
 }
 
 // wakeReleased wakes this process's waiters on h's subject once its lease
-// row is gone. It also polls the queue if a task became due anywhere on it
-// while the lease was held: the poll that task asked for passed over this
-// subject, and nothing else would look at it again before the next
-// PollInterval. A worker's subject is still marked as taken here, and the
-// worker polls once it has unmarked it (see work).
+// row is gone. It also polls the queue if a poll ran while the lease was
+// held: it passed over this subject, and nothing else would look at a task
+// due on it before the next PollInterval (queue.polls). A worker's subject
+// is still marked as taken here, and the worker does the same once it has
+// unmarked it (see work).
 func (r *Runner) wakeReleased(h *hold) {
 	r.mu.Lock()
 	if sub, ok := r.freed[h.key()]; ok {
@@ -539,10 +539,14 @@ func (r *Runner) wakeReleased(h *hold) {
 	if line := r.lines[h.key()]; len(line) > 0 && line[0] != h.turn {
 		r.wakeFront(h.key())
 	}
-	repoll := !h.q.inflight[h.subject] && h.q.asked.Load() != h.asked
+	worker := h.q.inflight[h.subject]
 	r.mu.Unlock()
-	if repoll {
-		r.poll(h.q)
+	if worker {
+		return
+	}
+	h.q.letGo.Add(1)
+	if h.q.polls.Load() != h.polls {
+		r.pokeQueue(h.q)
 	}
 }
 

@@ -86,7 +86,28 @@ func (r *Runner) pollLoop(ctx context.Context, q *queue) {
 	}
 }
 
+// dispatch polls q for due subjects and starts a worker on each. It polls
+// again if a subject was let go of while it ran, which it may have passed
+// over (queue.polls).
 func (r *Runner) dispatch(ctx context.Context, q *queue) {
+	q.polls.Add(1)
+	letGo := q.letGo.Load()
+	subjects := r.dueSubjects(ctx, q)
+	// Counted before the workers start, so each carries a count that any
+	// later poll, which passes over its subject, moves.
+	polls := q.polls.Add(1)
+	for _, s := range subjects {
+		r.wg.Add(1)
+		go r.work(ctx, q, s, polls)
+	}
+	if q.letGo.Load() != letGo {
+		r.pokeQueue(q)
+	}
+}
+
+// dueSubjects reads the due subjects q's free workers can take, and marks
+// each as taken (queue.inflight).
+func (r *Runner) dueSubjects(ctx context.Context, q *queue) []string {
 	r.mu.Lock()
 	free := q.workers - len(q.inflight)
 	busy := make([]string, 0, len(q.inflight))
@@ -95,7 +116,7 @@ func (r *Runner) dispatch(ctx context.Context, q *queue) {
 	}
 	r.mu.Unlock()
 	if free <= 0 {
-		return
+		return nil
 	}
 	// A subject whose oldest due task has a waiting Run caller is the
 	// caller's to take. The due-task index (dueIndex) keeps this to the due
@@ -115,45 +136,43 @@ func (r *Runner) dispatch(ctx context.Context, q *queue) {
 		if ctx.Err() == nil {
 			r.log.Warn("poll for due tasks", zapQueue(q.name), zapErr(err))
 		}
-		return
+		return nil
 	}
 	subjects, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		if ctx.Err() == nil {
 			r.log.Warn("poll for due tasks", zapQueue(q.name), zapErr(err))
 		}
-		return
+		return nil
 	}
 	r.mu.Lock()
 	q.saturated = len(subjects) == free
-	r.mu.Unlock()
 	for _, s := range subjects {
-		r.mu.Lock()
 		q.inflight[s] = true
-		r.mu.Unlock()
-		r.wg.Add(1)
-		go r.work(ctx, q, s)
 	}
+	r.mu.Unlock()
+	return subjects
 }
 
 // work takes a subject's lease and drains it. It polls again once it frees
 // its worker if the subject has more due, or the last poll had more due
 // subjects than free workers, so a backlog drains as fast as the workers run
-// it rather than a pollful per PollInterval. It polls again too if a task
-// became due on the queue while it had the subject: a poll passes over a
-// subject a worker has, so one submitted to it after the worker last looked
-// would otherwise wait for the next PollInterval.
-func (r *Runner) work(ctx context.Context, q *queue, subject string) {
+// it rather than a pollful per PollInterval. It polls again too if a poll
+// ran while it had the subject: that poll passed over the subject, so a task
+// submitted to it after the worker last looked would otherwise wait for the
+// next PollInterval. polls is the queue's count of polls as the poll that
+// started this worker ended (queue.polls).
+func (r *Runner) work(ctx context.Context, q *queue, subject string, polls uint64) {
 	defer r.wg.Done()
 	more := false
-	asked := q.asked.Load()
 	defer func() {
 		r.mu.Lock()
 		delete(q.inflight, subject)
-		more = more || q.saturated || q.asked.Load() != asked
+		more = more || q.saturated
 		r.mu.Unlock()
-		if more {
-			r.poll(q)
+		q.letGo.Add(1)
+		if more || q.polls.Load() != polls {
+			r.pokeQueue(q)
 		}
 	}()
 	h, _, err := r.tryLease(ctx, q, subject, treeAge{created: time.Now()})

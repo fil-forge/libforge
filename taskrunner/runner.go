@@ -283,11 +283,16 @@ type queue struct {
 	// saturated is set when the last poll found a due subject for every free
 	// worker, so more may be waiting, guarded by Runner.mu.
 	saturated bool
-	// asked counts the times this process asked for a poll because a task
-	// became due: a submit, a spawn, an expedite. A poll passes over a
-	// subject this process holds, so whoever lets go of one polls again if
-	// the count moved while it held it (see hold.asked).
-	asked atomic.Uint64
+	// polls and letGo keep a task from waiting out a PollInterval because
+	// the poll that would have started it passed over its subject, which
+	// this process held: a worker's, or a Run caller's lease. polls is added
+	// to as a poll starts and again as its query answers, and letGo as a
+	// subject is let go of. Whoever lets go of a subject polls again if
+	// polls moved while it held it, and a poll that ends polls again if
+	// letGo moved while it ran. Each adds to its own count before reading
+	// the other's, so of a poll and a letting go that overlap one sees the
+	// other.
+	polls, letGo atomic.Uint64
 }
 
 type actionKey struct{ queue, action string }
@@ -1349,13 +1354,6 @@ func (r *Runner) waitTask(ctx context.Context, id TaskID, key subjectKey, d time
 }
 
 func (r *Runner) pokeQueue(q *queue) {
-	q.asked.Add(1)
-	r.poll(q)
-}
-
-// poll wakes q's poll loop, without counting as a task become due: for a
-// subject let go of, which brings no new task with it.
-func (r *Runner) poll(q *queue) {
 	select {
 	case q.poke <- struct{}{}:
 	default:
