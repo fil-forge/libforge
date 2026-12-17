@@ -139,17 +139,21 @@ func (r *Runner) dispatch(ctx context.Context, q *queue) {
 // work takes a subject's lease and drains it. It polls again once it frees
 // its worker if the subject has more due, or the last poll had more due
 // subjects than free workers, so a backlog drains as fast as the workers run
-// it rather than a pollful per PollInterval.
+// it rather than a pollful per PollInterval. It polls again too if a task
+// became due on the queue while it had the subject: a poll passes over a
+// subject a worker has, so one submitted to it after the worker last looked
+// would otherwise wait for the next PollInterval.
 func (r *Runner) work(ctx context.Context, q *queue, subject string) {
 	defer r.wg.Done()
 	more := false
+	asked := q.asked.Load()
 	defer func() {
 		r.mu.Lock()
 		delete(q.inflight, subject)
-		more = more || q.saturated
+		more = more || q.saturated || q.asked.Load() != asked
 		r.mu.Unlock()
 		if more {
-			r.pokeQueue(q)
+			r.poll(q)
 		}
 	}()
 	h, _, err := r.tryLease(ctx, q, subject, treeAge{created: time.Now()})

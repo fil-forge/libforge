@@ -21,6 +21,10 @@ type hold struct {
 	subject string
 	token   uuid.UUID
 	age     treeAge
+	// asked is the queue's count of polls asked for when the lease was
+	// taken. If it has moved by the release, a poll in between may have
+	// passed over a task due on this subject, and the release polls again.
+	asked uint64
 	// lost is set when the lease is found taken over or expired. Nothing more
 	// may run under it. Set it with lose, which also stops a running handler.
 	lost atomic.Bool
@@ -305,7 +309,7 @@ SELECT false, false, tree_created, tree_id FROM `+q.leases+`
 		// The row existed and had expired: its owner stopped renewing.
 		r.metrics.observeTakeover(ctx, q)
 	}
-	h := &hold{q: q, subject: subject, token: token, age: age}
+	h := &hold{q: q, subject: subject, token: token, age: age, asked: q.asked.Load()}
 	h.extend(sent, r.opts.LeaseTTL)
 	r.mu.Lock()
 	r.holds[token] = h
@@ -415,7 +419,7 @@ FROM (SELECT 1) one LEFT JOIN next ON true LEFT JOIN claimed ON true`,
 	if tookOver {
 		r.metrics.observeTakeover(ctx, q)
 	}
-	h := &hold{q: q, subject: subject, token: token, age: age, releaseOnCommit: true}
+	h := &hold{q: q, subject: subject, token: token, age: age, releaseOnCommit: true, asked: q.asked.Load()}
 	h.extend(sent, r.opts.LeaseTTL)
 	r.mu.Lock()
 	r.holds[token] = h
@@ -465,7 +469,7 @@ func (r *Runner) failedTake(ctx, takeCtx context.Context, q *queue, subject stri
 		r.log.Warn("drop a lease a failed take may have written; it expires on its own",
 			zapSubject(q.name, subject), zapErr(derr))
 	case tag.RowsAffected() > 0:
-		r.wakeReleased(&hold{q: q, subject: subject})
+		r.wakeReleased(&hold{q: q, subject: subject, asked: q.asked.Load()})
 	}
 	if cerr := ctx.Err(); cerr != nil {
 		return fmt.Errorf("take lease %s/%s: %w (take: %v)", q.name, subject, cerr, err)
@@ -515,7 +519,11 @@ func (r *Runner) releasedInCommit(h *hold) {
 }
 
 // wakeReleased wakes this process's waiters on h's subject once its lease
-// row is gone.
+// row is gone. It also polls the queue if a task became due anywhere on it
+// while the lease was held: the poll that task asked for passed over this
+// subject, and nothing else would look at it again before the next
+// PollInterval. A worker's subject is still marked as taken here, and the
+// worker polls once it has unmarked it (see work).
 func (r *Runner) wakeReleased(h *hold) {
 	r.mu.Lock()
 	if sub, ok := r.freed[h.key()]; ok {
@@ -525,7 +533,11 @@ func (r *Runner) wakeReleased(h *hold) {
 	if line := r.lines[h.key()]; len(line) > 0 && line[0] != h.turn {
 		r.wakeFront(h.key())
 	}
+	repoll := !h.q.inflight[h.subject] && h.q.asked.Load() != h.asked
 	r.mu.Unlock()
+	if repoll {
+		r.poll(h.q)
+	}
 }
 
 // runTurn is one Run caller's place in its subject's line.
