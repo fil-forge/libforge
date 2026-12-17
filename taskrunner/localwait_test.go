@@ -149,6 +149,11 @@ func TestWaitBacksOffFurtherForATaskPlacedHere(t *testing.T) {
 			if n := db.n.Load(); n > 10 {
 				t.Errorf("read the task %d times in 500ms, want at most 10", n)
 			}
+			// The wait after the eighth read lasts 640ms, so a cancel made as
+			// that wait starts ends it within 300ms only by waking the waiter.
+			for db.n.Load() < 8 {
+				time.Sleep(time.Millisecond)
+			}
 			if err := f.r.Cancel(ctx, qTop, id); err != nil {
 				t.Fatal(err)
 			}
@@ -157,7 +162,7 @@ func TestWaitBacksOffFurtherForATaskPlacedHere(t *testing.T) {
 				if !errors.Is(err, taskrunner.ErrCancelled) {
 					t.Fatalf("the wait ended with %v, want ErrCancelled", err)
 				}
-			case <-time.After(5 * time.Second):
+			case <-time.After(300 * time.Millisecond):
 				t.Fatal("the wait was not woken by a cancel in its own process")
 			}
 		})
