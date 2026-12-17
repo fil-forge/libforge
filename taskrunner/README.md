@@ -430,6 +430,8 @@ _, err = ex.Submit(ctx, taskrunner.Spec{
 })
 ```
 
+A waiter checks a task placed on its own runner's node less often. Only this process runs the task, and it wakes the task's waiters when the task ends, so `Wait`, `WaitAll` and a `Run` caller behind another on its subject read the task's row every `Options.LocalPollInterval`, 10 seconds by default, where they read any other task every `PollInterval`. That check finds what no wake reports: a cancel made by another process or with `CancelTx`, and a pending task a replacement took. Each of those reaches a waiter within the local interval. Give every instance a node name of its own: two runners sharing one would each wait the local interval for tasks the other ran.
+
 ## Metrics
 
 Pass a `MeterProvider` and the runner reports through OpenTelemetry, under the instrumentation scope `github.com/fil-forge/libforge/taskrunner`:
