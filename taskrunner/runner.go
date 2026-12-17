@@ -1076,7 +1076,9 @@ func (r *Runner) WaitAll(ctx context.Context, queueName string, ids ...TaskID) (
 				r.removeWaiters(remaining, woken)
 				return out, nil
 			}
-			// Without the wakes a round only polls, whatever its tasks.
+			// The local interval relies on the wakes. A round with too many
+			// tasks to listen to has none, and hears of each end only by
+			// reading, so it keeps the poll interval whatever its tasks.
 			wait.max = r.checkInterval(local && woken != nil)
 			err = awaitAny(ctx, woken, wait.next())
 		}
