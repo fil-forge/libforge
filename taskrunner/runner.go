@@ -150,6 +150,13 @@ type Options struct {
 	// longest a waiter goes between checks of a task in another process.
 	// Defaults to 1 second.
 	PollInterval time.Duration
+	// LocalPollInterval is the longest a waiter goes between checks of a
+	// task placed on this runner's node. Only this process runs such a task,
+	// and it wakes the task's waiters when the task ends, so the check is
+	// left to find what no wake reports: a cancel made by another process or
+	// in a caller's transaction (CancelTx), and a pending task a replacement
+	// took. Defaults to 10 seconds, and is never less than PollInterval.
+	LocalPollInterval time.Duration
 	// RetentionInterval is how often finished tasks past their queue's
 	// retention are deleted. Defaults to 1 minute.
 	RetentionInterval time.Duration
@@ -302,6 +309,10 @@ func New(db DB, opts Options) (*Runner, error) {
 	if opts.PollInterval <= 0 {
 		opts.PollInterval = time.Second
 	}
+	if opts.LocalPollInterval <= 0 {
+		opts.LocalPollInterval = 10 * time.Second
+	}
+	opts.LocalPollInterval = max(opts.LocalPollInterval, opts.PollInterval)
 	if opts.RetentionInterval <= 0 {
 		opts.RetentionInterval = time.Minute
 	}
@@ -516,6 +527,22 @@ func (r *Runner) enterInline(ctx context.Context) (context.Context, func(), erro
 // mayRun reports whether this instance may run a task placed on node.
 func (r *Runner) mayRun(node *string) bool {
 	return node == nil || *node == r.opts.Node
+}
+
+// placedHere reports whether a task with the given node is placed on this
+// runner's node, so that no other runner may run it.
+func (r *Runner) placedHere(node *string) bool {
+	return node != nil && *node == r.opts.Node
+}
+
+// checkInterval is the longest a waiter goes between checks of a task: the
+// poll interval, or the longer local one for a task placed on this runner's
+// node.
+func (r *Runner) checkInterval(local bool) time.Duration {
+	if local {
+		return r.opts.LocalPollInterval
+	}
+	return r.opts.PollInterval
 }
 
 func (r *Runner) checkSpec(s Spec) (*queue, error) {
@@ -866,8 +893,9 @@ func (r *Runner) RunTask(ctx context.Context, s Spec) (TaskID, []byte, error) {
 			// An older Run in this process goes first, and this task cannot
 			// start before it: wait for the turn without taking the lease. Each
 			// wait reads the task's outcome first, which finds a cancel here or
-			// on another instance.
-			w := r.awaitTurn(ctx, q, id, turn, r.opts.PollInterval, s.Expires, TaskID{})
+			// on another instance. A task placed on this node is read less
+			// often: its turn and its end both wake the caller.
+			w := r.awaitTurn(ctx, q, id, turn, r.checkInterval(r.placedHere(s.Node)), s.Expires, TaskID{})
 			if w.done {
 				finished = w.finished
 				return id, w.res, w.err
@@ -1041,13 +1069,15 @@ func (r *Runner) WaitAll(ctx context.Context, queueName string, ids ...TaskID) (
 		// Registered before the read, so a task that ends after it still
 		// wakes the wait.
 		woken := r.addWaiters(remaining)
-		ended, pending, err := r.readAll(ctx, q, remaining)
+		ended, pending, local, err := r.readAll(ctx, q, remaining)
 		if err == nil {
 			maps.Copy(out, ended)
 			if len(pending) == 0 {
 				r.removeWaiters(remaining, woken)
 				return out, nil
 			}
+			// Without the wakes a round only polls, whatever its tasks.
+			wait.max = r.checkInterval(local && woken != nil)
 			err = awaitAny(ctx, woken, wait.next())
 		}
 		r.removeWaiters(remaining, woken)
@@ -1101,35 +1131,38 @@ func awaitAny(ctx context.Context, chans []chan struct{}, d time.Duration) error
 }
 
 // readAll reads the tasks' states in one statement. It returns how each one
-// that has ended did, a task with no row among them as not found, and the
-// IDs still pending in the order given. An ID given twice is read once.
-func (r *Runner) readAll(ctx context.Context, q *queue, ids []TaskID) (map[TaskID]Completion, []TaskID, error) {
+// that has ended did, a task with no row among them as not found, the IDs
+// still pending in the order given, and whether every one of those is placed
+// on this runner's node. An ID given twice is read once.
+func (r *Runner) readAll(ctx context.Context, q *queue, ids []TaskID) (_ map[TaskID]Completion, _ []TaskID, local bool, _ error) {
 	ended := make(map[TaskID]Completion, len(ids))
 	if len(ids) == 0 {
-		return ended, nil, nil
+		return ended, nil, false, nil
 	}
-	rows, err := r.db.Query(ctx, `SELECT id, state, result, error FROM `+q.tasks+` WHERE id = ANY($1)`, ids)
+	rows, err := r.db.Query(ctx, `SELECT id, state, result, error, node FROM `+q.tasks+` WHERE id = ANY($1)`, ids)
 	if err != nil {
-		return nil, nil, readError(ctx, q, err)
+		return nil, nil, false, readError(ctx, q, err)
 	}
 	defer rows.Close()
 	stillPending := map[TaskID]bool{}
+	local = true
 	for rows.Next() {
 		var id TaskID
 		var state string
 		var res []byte
-		var msg *string
-		if err := rows.Scan(&id, &state, &res, &msg); err != nil {
-			return nil, nil, readError(ctx, q, err)
+		var msg, node *string
+		if err := rows.Scan(&id, &state, &res, &msg, &node); err != nil {
+			return nil, nil, false, readError(ctx, q, err)
 		}
 		if c, done := completion(q, id, state, res, msg); done {
 			ended[id] = c
 		} else {
 			stillPending[id] = true
+			local = local && r.placedHere(node)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, readError(ctx, q, err)
+		return nil, nil, false, readError(ctx, q, err)
 	}
 	var pending []TaskID
 	for _, id := range ids {
@@ -1142,7 +1175,7 @@ func (r *Runner) readAll(ctx context.Context, q *queue, ids []TaskID) (map[TaskI
 			ended[id] = Completion{Err: ErrNotFound}
 		}
 	}
-	return ended, pending, nil
+	return ended, pending, local, nil
 }
 
 // readError is the error of a read of q's tasks that failed: the ctx's own
@@ -1160,11 +1193,12 @@ func (r *Runner) waitFor(ctx context.Context, q *queue, id TaskID) (Completion, 
 	wait := newBackoff(r.opts.PollInterval)
 	for {
 		ch := r.addWaiter(id)
-		o, done, err := r.read(ctx, q, id)
+		o, done, local, err := r.read(ctx, q, id)
 		if err != nil || done {
 			r.removeWaiter(id, ch)
 			return o, err
 		}
+		wait.max = r.checkInterval(local)
 		t := time.NewTimer(wait.next())
 		select {
 		case <-ch:
@@ -1183,32 +1217,33 @@ func (r *Runner) waitFor(ctx context.Context, q *queue, id TaskID) (Completion, 
 // that failed is reported as the task's error with done true, for a caller
 // that gives up on the task either way.
 func (r *Runner) outcome(ctx context.Context, q *queue, id TaskID) (res []byte, err error, done bool) {
-	o, done, rerr := r.read(ctx, q, id)
+	o, done, _, rerr := r.read(ctx, q, id)
 	if rerr != nil {
 		return nil, rerr, true
 	}
 	return o.Result, o.Err, done
 }
 
-// read reads a task's state. done is false while it is pending. err is the
+// read reads a task's state. done is false while it is pending, and local
+// then says whether the task is placed on this runner's node. err is the
 // read's own failure, the ctx's error when that is what ended it; how the task
 // ended is in the Completion.
-func (r *Runner) read(ctx context.Context, q *queue, id TaskID) (o Completion, done bool, err error) {
+func (r *Runner) read(ctx context.Context, q *queue, id TaskID) (o Completion, done, local bool, err error) {
 	var state string
 	var res []byte
-	var msg *string
-	qerr := r.db.QueryRow(ctx, `SELECT state, result, error FROM `+q.tasks+` WHERE id = $1`, id).Scan(&state, &res, &msg)
+	var msg, node *string
+	qerr := r.db.QueryRow(ctx, `SELECT state, result, error, node FROM `+q.tasks+` WHERE id = $1`, id).Scan(&state, &res, &msg, &node)
 	switch {
 	case errors.Is(qerr, pgx.ErrNoRows):
-		return Completion{Err: ErrNotFound}, true, nil
+		return Completion{Err: ErrNotFound}, true, false, nil
 	case qerr != nil:
 		if ctx.Err() != nil {
-			return Completion{}, false, ctx.Err()
+			return Completion{}, false, false, ctx.Err()
 		}
-		return Completion{}, false, fmt.Errorf("read task %s/%s: %w", q.name, id, qerr)
+		return Completion{}, false, false, fmt.Errorf("read task %s/%s: %w", q.name, id, qerr)
 	}
 	o, done = completion(q, id, state, res, msg)
-	return o, done, nil
+	return o, done, !done && r.placedHere(node), nil
 }
 
 // completion turns a task's row into how it ended. done is false while it is
@@ -1312,7 +1347,8 @@ func (r *Runner) pokeQueue(q *queue) {
 	}
 }
 
-// backoff yields waits that double from a few milliseconds up to max.
+// backoff yields waits that double from a few milliseconds up to max, which
+// a waiter may change between waits.
 type backoff struct{ cur, max time.Duration }
 
 func newBackoff(max time.Duration) *backoff {
@@ -1320,10 +1356,7 @@ func newBackoff(max time.Duration) *backoff {
 }
 
 func (b *backoff) next() time.Duration {
-	d := b.cur
-	b.cur *= 2
-	if b.cur > b.max {
-		b.cur = b.max
-	}
+	d := min(b.cur, b.max)
+	b.cur = min(2*d, b.max)
 	return d
 }

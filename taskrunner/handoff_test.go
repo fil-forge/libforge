@@ -103,7 +103,7 @@ func (c *countingDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.
 		}
 	}
 	row := c.Pool.QueryRow(ctx, sql, args...)
-	if strings.Contains(sql, "SELECT state, result, error FROM") {
+	if strings.Contains(sql, "SELECT state, result, error, node FROM") {
 		if after := c.afterOutcome.Swap(nil); after != nil {
 			return pausedRow{Row: row, after: *after}
 		}
