@@ -37,6 +37,8 @@ type tree struct {
 	// spawned are the queues that received async tasks, poked after the
 	// commit.
 	spawned map[*queue]bool
+	// spawnedOn are the subjects of those tasks (see pokeSpawned).
+	spawnedOn map[subjectKey]bool
 	// woken are the IDs of the sync children and cancelled tasks, whose
 	// waiters are woken after the commit.
 	woken []TaskID
@@ -173,6 +175,7 @@ func (ex *Exec) Submit(ctx context.Context, s Spec) (TaskID, error) {
 		return TaskID{}, err
 	}
 	ex.tr.spawned[q] = true
+	ex.tr.spawnedOn[subjectKey{q.name, s.Subject}] = true
 	return id, nil
 }
 
@@ -187,13 +190,20 @@ func (ex *Exec) SubmitAll(ctx context.Context, specs []Spec) ([]TaskID, error) {
 			return nil, fmt.Errorf("%s.%s: %w", s.Queue, s.Action, ErrRecursion)
 		}
 	}
-	return ex.tr.r.submitAll(specs, ex.nextID, func(q *queue, sql string, args []any) error {
+	ids, err := ex.tr.r.submitAll(specs, ex.nextID, func(q *queue, sql string, args []any) error {
 		if err := ex.tr.add(ctx, write{sql: sql, args: args}); err != nil {
 			return err
 		}
 		ex.tr.spawned[q] = true
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range specs {
+		ex.tr.spawnedOn[subjectKey{s.Queue, s.Subject}] = true
+	}
+	return ids, nil
 }
 
 // ErrNoCheckpoint refuses a checkpoint from a sync child, whose writes
@@ -270,10 +280,9 @@ func (tr *tree) checkpoint(ctx context.Context) error {
 	tr.writes = nil
 	tr.r.finished(tr.woken...)
 	tr.woken = nil
-	for q := range tr.spawned {
-		tr.r.pokeQueue(q)
-	}
+	tr.pokeSpawned()
 	clear(tr.spawned)
+	clear(tr.spawnedOn)
 	if tr.tx != nil {
 		// Under applyWritesImmediately the tree's transaction committed
 		// above; the rest of the tree runs in a new one.
@@ -375,7 +384,7 @@ func (ex *Exec) run(ctx context.Context, s Spec) ([]byte, error) {
 
 // lease takes a sync child's subject for the rest of the tree. It waits for a
 // younger holder and gives way to an older one (see dieError).
-func (tr *tree) lease(ctx context.Context, q *queue, subject string) error {
+func (tr *tree) lease(ctx context.Context, q *queue, subject string) (err error) {
 	key := subjectKey{q.name, subject}
 	if h, ok := tr.holds[key]; ok {
 		if h.lost.Load() {
@@ -385,6 +394,14 @@ func (tr *tree) lease(ctx context.Context, q *queue, subject string) error {
 		// a second call either.
 		return ctx.Err()
 	}
+	// The tree is busy with the subject from before it takes the lease until
+	// it releases it with its children, or gives up without it here.
+	tr.r.engage(q, subject)
+	defer func() {
+		if _, held := tr.holds[key]; !held {
+			tr.r.disengage(q, subject)
+		}
+	}()
 	start := time.Now()
 	wait := newBackoff(tr.r.opts.PollInterval)
 	for {
@@ -410,10 +427,29 @@ func (tr *tree) lease(ctx context.Context, q *queue, subject string) error {
 	}
 }
 
+// pokeSpawned polls the queues the tree's committed writes added tasks to. A
+// checkpoint's poll passes over a task on a subject the tree still holds for
+// a sync child, so that subject is noted for the poll the tree asks for when
+// it lets go of it (Runner.want). The tree's last commit polls after its
+// children are released, and holds none here. A task on the tree's own
+// subject needs no note: a worker goes on to run it, and a Run caller's
+// commit has freed the subject.
+func (tr *tree) pokeSpawned() {
+	for key := range tr.spawnedOn {
+		if _, held := tr.holds[key]; held {
+			tr.r.want(tr.r.byName[key.queue], key.subject)
+		}
+	}
+	for q := range tr.spawned {
+		tr.r.pokeQueue(q)
+	}
+}
+
 func (tr *tree) releaseChildren(ctx context.Context) {
 	for k, h := range tr.holds {
 		tr.r.release(ctx, h)
 		delete(tr.holds, k)
+		tr.r.disengage(h.q, h.subject)
 	}
 }
 
@@ -670,7 +706,7 @@ func (r *Runner) runRoot(ctx context.Context, h *hold, tasks []Task) (res []byte
 		if live = next; len(live) == 0 {
 			return nil, ErrExpired, nil
 		}
-		tr := &tree{r: r, roots: live, batch: a.batch != nil, age: age, holds: map[subjectKey]*hold{}, rootHold: h, spawned: map[*queue]bool{}}
+		tr := &tree{r: r, roots: live, batch: a.batch != nil, age: age, holds: map[subjectKey]*hold{}, rootHold: h, spawned: map[*queue]bool{}, spawnedOn: map[subjectKey]bool{}}
 		if r.opts.applyWritesImmediately {
 			tr.began = time.Now()
 			tx, err := r.db.Begin(ctx)
@@ -761,9 +797,7 @@ func (r *Runner) runRoot(ctx context.Context, h *hold, tasks []Task) (res []byte
 				}
 			}
 			r.finished(woken...)
-			for q := range tr.spawned {
-				r.pokeQueue(q)
-			}
+			tr.pokeSpawned()
 			r.metrics.observeTasks(ctx, succeeded, outcomeSucceeded, start)
 			rec.report(ctx, r, start)
 			tr.observeChildren(ctx, true)
