@@ -16,6 +16,13 @@ const meterName = "github.com/fil-forge/libforge/taskrunner"
 // so a slow database can't hold up the rest of the export.
 const statsTimeout = 5 * time.Second
 
+// secondsBuckets are the upper bounds, in seconds, of the two histograms. A
+// handler runs for anything from a millisecond to minutes, and a caller can
+// wait as long for a lease. The SDK's default bounds run from 5 to 10000,
+// which suit milliseconds and put nearly every observation in seconds into
+// the first bucket.
+var secondsBuckets = []float64{0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300}
+
 // Task outcomes, as the duration histogram labels them.
 const (
 	outcomeSucceeded = "succeeded"
@@ -50,10 +57,12 @@ func newMetrics(mp metric.MeterProvider) (*metrics, error) {
 	m := &metrics{meter: meter}
 	var err error
 	if m.duration, err = meter.Float64Histogram("taskrunner.task.duration", metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(secondsBuckets...),
 		metric.WithDescription("Time from a task starting to its outcome, labelled by outcome: succeeded, failed, retried or expired")); err != nil {
 		return nil, err
 	}
 	if m.leaseWait, err = meter.Float64Histogram("taskrunner.lease.wait", metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(secondsBuckets...),
 		metric.WithDescription("Time a sync task or sync child waited for its subject's lease")); err != nil {
 		return nil, err
 	}

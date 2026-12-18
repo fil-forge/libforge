@@ -448,6 +448,8 @@ Pass a `MeterProvider` and the runner reports through OpenTelemetry, under the i
 | `taskrunner.workers.busy` | `{worker}` | `queue` | Workers running a queue's tasks in this process |
 | `taskrunner.workers.limit` | `{worker}` | `queue` | The most workers this process runs for a queue |
 
+The two histograms have buckets from 1 ms to 5 minutes.
+
 ```go
 r, err := taskrunner.New(pool, taskrunner.Options{Schema: "app", Queues: queues, MeterProvider: otel.GetMeterProvider()})
 ```
