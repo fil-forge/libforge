@@ -2,6 +2,7 @@ package taskrunner_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -321,5 +322,57 @@ func TestLettingGoOfASubjectNothingWaitsOnDoesNotPoll(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if got := db.polls.Load() - before; got != 0 {
 		t.Errorf("%d polls after the subject was let go of, want none: nothing was submitted on it", got)
+	}
+}
+
+// A task that holds a subject for a sync child, submits a task on that
+// subject and checkpoints has the task passed over by the poll its
+// checkpoint asks for. Letting go of the child's subject polls again for it.
+func TestATaskATreeCheckpointsOnItsChildsSubjectRunsWhenTheTreeLetsGo(t *testing.T) {
+	f, db := newRepollFixture(t)
+	f.handle(t, qMiddle, "child", func(context.Context, *taskrunner.Exec, taskrunner.Task) ([]byte, error) {
+		return nil, nil
+	})
+	ran := make(chan struct{})
+	f.handle(t, qMiddle, "step", func(context.Context, *taskrunner.Exec, taskrunner.Task) ([]byte, error) {
+		close(ran)
+		return nil, nil
+	})
+	f.handle(t, qTop, "parent", func(ctx context.Context, ex *taskrunner.Exec, _ taskrunner.Task) ([]byte, error) {
+		if _, err := ex.Run(ctx, taskrunner.Spec{Queue: qMiddle, Subject: "c", Action: "child"}); err != nil {
+			return nil, err
+		}
+		if _, err := ex.Submit(ctx, taskrunner.Spec{Queue: qMiddle, Subject: "c", Action: "step"}); err != nil {
+			return nil, err
+		}
+		polled := make(chan struct{})
+		db.mu.Lock()
+		db.beforePoll = func() { close(polled) }
+		db.mu.Unlock()
+		if err := ex.Checkpoint(ctx); err != nil {
+			return nil, err
+		}
+		// Keep the child's subject until the checkpoint's poll has passed
+		// over it.
+		select {
+		case <-polled:
+			time.Sleep(100 * time.Millisecond)
+		case <-ctx.Done():
+			return nil, errors.New("the checkpoint asked for no poll")
+		}
+		return nil, nil
+	})
+	f.start(t)
+	ctx := waitCtx(t)
+	// The runner's first polls, made as it starts, are over.
+	time.Sleep(200 * time.Millisecond)
+
+	if _, err := f.r.Run(ctx, taskrunner.Spec{Queue: qTop, Subject: "p", Action: "parent"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ran:
+	case <-time.After(repollWithin):
+		t.Fatalf("the task submitted on the child's subject had not run after %v, want it run once the tree let go (the poll interval is %v)", repollWithin, repollInterval)
 	}
 }
