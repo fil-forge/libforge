@@ -375,7 +375,7 @@ func (ex *Exec) run(ctx context.Context, s Spec) ([]byte, error) {
 
 // lease takes a sync child's subject for the rest of the tree. It waits for a
 // younger holder and gives way to an older one (see dieError).
-func (tr *tree) lease(ctx context.Context, q *queue, subject string) error {
+func (tr *tree) lease(ctx context.Context, q *queue, subject string) (err error) {
 	key := subjectKey{q.name, subject}
 	if h, ok := tr.holds[key]; ok {
 		if h.lost.Load() {
@@ -385,6 +385,14 @@ func (tr *tree) lease(ctx context.Context, q *queue, subject string) error {
 		// a second call either.
 		return ctx.Err()
 	}
+	// The tree is busy with the subject from before it takes the lease until
+	// it releases it with its children, or gives up without it here.
+	tr.r.engage(q, subject)
+	defer func() {
+		if _, held := tr.holds[key]; !held {
+			tr.r.disengage(q, subject)
+		}
+	}()
 	start := time.Now()
 	wait := newBackoff(tr.r.opts.PollInterval)
 	for {
@@ -414,6 +422,7 @@ func (tr *tree) releaseChildren(ctx context.Context) {
 	for k, h := range tr.holds {
 		tr.r.release(ctx, h)
 		delete(tr.holds, k)
+		tr.r.disengage(h.q, h.subject)
 	}
 }
 

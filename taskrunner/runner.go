@@ -253,6 +253,9 @@ type Runner struct {
 	// lines holds each subject's Run callers in this process in their tasks'
 	// order (see runLine).
 	lines map[subjectKey][]*runTurn
+	// engaged counts, by subject, the Run calls in progress on it and the
+	// trees holding it for a sync child (see want).
+	engaged map[subjectKey]int
 
 	// wg counts pollers and workers, inline the Run calls in progress.
 	wg     sync.WaitGroup
@@ -282,6 +285,9 @@ type queue struct {
 	// saturated is set when the last poll found a due subject for every free
 	// worker, so more may be waiting, guarded by Runner.mu.
 	saturated bool
+	// wanted is the set of subjects a task was submitted on while this
+	// process was busy with them, guarded by Runner.mu (see want).
+	wanted map[string]bool
 }
 
 type actionKey struct{ queue, action string }
@@ -336,6 +342,7 @@ func New(db DB, opts Options) (*Runner, error) {
 		waiting:  map[TaskID]*queue{},
 		freed:    map[subjectKey]*freeSub{},
 		lines:    map[subjectKey][]*runTurn{},
+		engaged:  map[subjectKey]int{},
 	}
 	// Metrics never stop the runner: instruments the provider refuses leave
 	// it reporting nothing.
@@ -370,6 +377,7 @@ func New(db DB, opts Options) (*Runner, error) {
 			failedRetention: qo.FailedRetention,
 			poke:            make(chan struct{}, 1),
 			inflight:        map[string]bool{},
+			wanted:          map[string]bool{},
 		}
 		r.order = append(r.order, q)
 		r.byName[q.name] = q
@@ -607,7 +615,9 @@ func (r *Runner) Node() string {
 func (r *Runner) Submit(ctx context.Context, s Spec) (TaskID, error) {
 	id, err := r.submit(ctx, r.db, s)
 	if err == nil {
-		r.pokeQueue(r.byName[s.Queue])
+		q := r.byName[s.Queue]
+		r.want(q, s.Subject)
+		r.pokeQueue(q)
 	}
 	return id, err
 }
@@ -678,6 +688,9 @@ func (r *Runner) SubmitAll(ctx context.Context, specs []Spec) ([]TaskID, error) 
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("submit %d tasks: %w", len(specs), err)
+	}
+	for _, s := range specs {
+		r.want(r.byName[s.Queue], s.Subject)
 	}
 	for _, q := range spawned {
 		r.pokeQueue(q)
@@ -857,6 +870,10 @@ func (r *Runner) RunTask(ctx context.Context, s Spec) (TaskID, []byte, error) {
 	if err != nil {
 		return TaskID{}, nil, err
 	}
+	// From before the task's row exists until the call has let go of the
+	// subject: a poll passes over the subject for the whole of that.
+	r.engage(q, s.Subject)
+	defer r.disengage(q, s.Subject)
 	var seq int64
 	var created time.Time
 	// The row says its caller is waiting, so workers leave it to the caller
@@ -1340,6 +1357,53 @@ func (r *Runner) waitTask(ctx context.Context, id TaskID, key subjectKey, d time
 		return ctx.Err()
 	}
 	return nil
+}
+
+// want notes that a task was just submitted on subject, if this process is
+// busy with it: a worker has it, a Run call is in progress on it, or a tree
+// holds it for a sync child. The poll the submit asks for passes over such a
+// subject, and nothing else would look at the task before the next
+// PollInterval, so whoever is busy with the subject polls once more when it
+// lets go (settle). A subject another process holds is not noted: its task
+// waits for the timer.
+func (r *Runner) want(q *queue, subject string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if q.inflight[subject] || r.engaged[subjectKey{q.name, subject}] > 0 {
+		q.wanted[subject] = true
+	}
+}
+
+// engage counts one more Run call or tree busy with subject, until disengage.
+func (r *Runner) engage(q *queue, subject string) {
+	r.mu.Lock()
+	r.engaged[subjectKey{q.name, subject}]++
+	r.mu.Unlock()
+}
+
+// disengage ends an engage, and polls if that leaves a wanted subject free.
+func (r *Runner) disengage(q *queue, subject string) {
+	key := subjectKey{q.name, subject}
+	r.mu.Lock()
+	if r.engaged[key]--; r.engaged[key] <= 0 {
+		delete(r.engaged, key)
+	}
+	poll := r.settleLocked(q, subject)
+	r.mu.Unlock()
+	if poll {
+		r.pokeQueue(q)
+	}
+}
+
+// settleLocked reports whether subject is wanted and this process is no
+// longer busy with it, and forgets that it was wanted. The caller polls.
+// Runner.mu is held.
+func (r *Runner) settleLocked(q *queue, subject string) bool {
+	if !q.wanted[subject] || q.inflight[subject] || r.engaged[subjectKey{q.name, subject}] > 0 {
+		return false
+	}
+	delete(q.wanted, subject)
+	return true
 }
 
 func (r *Runner) pokeQueue(q *queue) {

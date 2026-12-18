@@ -146,7 +146,9 @@ func (r *Runner) work(ctx context.Context, q *queue, subject string) {
 	defer func() {
 		r.mu.Lock()
 		delete(q.inflight, subject)
-		more = more || q.saturated
+		// A task submitted on the subject while this worker had it was
+		// passed over by the poll its submit asked for.
+		more = r.settleLocked(q, subject) || more || q.saturated
 		r.mu.Unlock()
 		if more {
 			r.pokeQueue(q)
