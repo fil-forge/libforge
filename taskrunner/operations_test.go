@@ -231,8 +231,18 @@ func TestTaskOutcomesAndTakeovers(t *testing.T) {
 	if counts["put/succeeded"] != 2 || counts["fail/failed"] != 1 {
 		t.Errorf("outcomes %v, want put/succeeded 2 and fail/failed 1", counts)
 	}
-	if _, ok := got["taskrunner.lease.wait"].(metricdata.Histogram[float64]); !ok {
-		t.Error("lease.wait not reported")
+	wait, ok := got["taskrunner.lease.wait"].(metricdata.Histogram[float64])
+	if !ok {
+		t.Fatal("lease.wait not reported")
+	}
+	// Both are in seconds, so a task that took a few milliseconds has to land
+	// in a bucket of its own size and leave the larger ones for slower tasks.
+	for name, hist := range map[string]metricdata.Histogram[float64]{"task.duration": h, "lease.wait": wait} {
+		for _, dp := range hist.DataPoints {
+			if len(dp.Bounds) == 0 || dp.Bounds[0] > 0.001 || dp.Bounds[len(dp.Bounds)-1] < 60 || dp.Bounds[len(dp.Bounds)-1] > 600 {
+				t.Errorf("%s bounds %v, want them to run from a millisecond to minutes", name, dp.Bounds)
+			}
+		}
 	}
 	takeovers, ok := got["taskrunner.lease.takeovers"].(metricdata.Sum[int64])
 	if !ok || len(takeovers.DataPoints) != 1 || takeovers.DataPoints[0].Value != 1 {
