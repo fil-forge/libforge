@@ -248,3 +248,45 @@ func (t *countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	t.count++
 	return t.inner.RoundTrip(r)
 }
+
+func TestClientNamesTheStatusOfAResponseWithNoContainer(t *testing.T) {
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, "<html>502 Bad Gateway</html>")
+	}))
+	t.Cleanup(proxy.Close)
+	proxyURL, err := url.Parse(proxy.URL)
+	require.NoError(t, err)
+	client, err := retrieval.NewClient(proxyURL)
+	require.NoError(t, err)
+	alice := testutil.RandomIssuer(t)
+	inv, err := contentRetrieve.Invoke(alice, alice.DID(), &datamodel.Map{})
+	require.NoError(t, err)
+
+	_, err = client.Execute(execution.NewRequest(context.Background(), inv))
+
+	var missing *retrieval.MissingContainerError
+	require.ErrorAs(t, err, &missing)
+	require.Equal(t, retrieval.MissingContainerError{StatusCode: http.StatusBadGateway, ContentType: "text/html"}, *missing)
+}
+
+// closeRecorder is a response body that records whether it was closed.
+type closeRecorder struct {
+	io.Reader
+	closed bool
+}
+
+func (c *closeRecorder) Close() error {
+	c.closed = true
+	return nil
+}
+
+func TestOutboundDecodeClosesTheBodyOfAResponseWithNoContainer(t *testing.T) {
+	body := &closeRecorder{Reader: bytes.NewReader([]byte("<html>502 Bad Gateway</html>"))}
+	res := &http.Response{StatusCode: http.StatusBadGateway, Header: http.Header{}, Body: body}
+
+	_, _ = retrieval.DefaultHTTPHeaderOutboundCodec.Decode(res)
+
+	require.True(t, body.closed)
+}
