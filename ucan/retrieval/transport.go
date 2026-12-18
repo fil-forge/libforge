@@ -121,12 +121,31 @@ func (h *HTTPHeaderOutboundCodec) Encode(ctx context.Context, c ucan.Container) 
 	return req, nil
 }
 
+// MissingContainerError is a response with no UCAN container header: an
+// answer from something other than the retrieval server, such as a proxy's
+// 502 while the server behind it restarts. It keeps the status, so a caller
+// can tell a server that is down from a request that is wrong.
+type MissingContainerError struct {
+	StatusCode  int
+	ContentType string
+}
+
+func (e *MissingContainerError) Error() string {
+	return fmt.Sprintf("missing required %q header in HTTP %d response (content type %q)", HTTPHeaderName, e.StatusCode, e.ContentType)
+}
+
+// Decode reads the container from the response's header. On success the
+// returned [HTTPHeaderResponseContainer] owns the body and the caller closes
+// it; on failure the body is closed here, since the caller never receives
+// anything to close.
 func (h *HTTPHeaderOutboundCodec) Decode(r *http.Response) (ucan.Container, error) {
 	if r.Header.Get(HTTPHeaderName) == "" {
-		return nil, fmt.Errorf("missing required %q header", HTTPHeaderName)
+		closeBody(r)
+		return nil, &MissingContainerError{StatusCode: r.StatusCode, ContentType: r.Header.Get("Content-Type")}
 	}
 	ct, err := container.Decode([]byte(r.Header.Get(HTTPHeaderName)))
 	if err != nil {
+		closeBody(r)
 		return nil, fmt.Errorf("decoding container: %w", err)
 	}
 	hct := HTTPHeaderResponseContainer{
@@ -136,4 +155,10 @@ func (h *HTTPHeaderOutboundCodec) Decode(r *http.Response) (ucan.Container, erro
 		Body:       r.Body,
 	}
 	return &hct, nil
+}
+
+func closeBody(r *http.Response) {
+	if r.Body != nil {
+		_ = r.Body.Close()
+	}
 }
