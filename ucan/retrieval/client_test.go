@@ -298,6 +298,15 @@ func TestOutboundDecodeNamesTheStatusOfANon2xxResponseWithNoContainer(t *testing
 	}
 }
 
+func TestOutboundDecodeNamesTheMissingHeaderOfANon2xxResponse(t *testing.T) {
+	res := &http.Response{StatusCode: http.StatusBadGateway, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(nil))}
+	res.Header.Set("Content-Type", "text/html")
+
+	_, err := retrieval.DefaultHTTPHeaderOutboundCodec.Decode(res)
+
+	require.EqualError(t, err, `missing required "X-UCAN-Container" header: unexpected HTTP status 502 Bad Gateway (content type "text/html")`)
+}
+
 func TestOutboundDecodeRejectsA2xxResponseWithNoContainer(t *testing.T) {
 	res := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(nil))}
 	res.Header.Set("Content-Type", "text/html")

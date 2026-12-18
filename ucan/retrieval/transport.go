@@ -127,7 +127,7 @@ func (h *HTTPHeaderOutboundCodec) Encode(ctx context.Context, c ucan.Container) 
 // anything to close.
 //
 // A response that is not 2xx and yields no container, such as a proxy's 502
-// while the server behind it restarts, fails with a
+// while the server behind it restarts, fails with an error that wraps a
 // [*transport.HTTPStatusError], so a caller can tell a server that is down
 // from a request that is wrong. A non-2xx response that carries a container,
 // such as the server's own 404, is returned like a 2xx one.
@@ -135,7 +135,7 @@ func (h *HTTPHeaderOutboundCodec) Decode(r *http.Response) (ucan.Container, erro
 	if r.Header.Get(HTTPHeaderName) == "" {
 		closeBody(r)
 		if !isSuccess(r.StatusCode) {
-			return nil, statusError(r)
+			return nil, fmt.Errorf("missing required %q header: %w", HTTPHeaderName, statusError(r))
 		}
 		return nil, fmt.Errorf("missing required %q header in HTTP %d response (content type %q)", HTTPHeaderName, r.StatusCode, r.Header.Get("Content-Type"))
 	}
@@ -143,7 +143,7 @@ func (h *HTTPHeaderOutboundCodec) Decode(r *http.Response) (ucan.Container, erro
 	if err != nil {
 		closeBody(r)
 		if !isSuccess(r.StatusCode) {
-			return nil, statusError(r)
+			return nil, fmt.Errorf("decoding container: %w: %w", statusError(r), err)
 		}
 		return nil, fmt.Errorf("decoding container: %w", err)
 	}
