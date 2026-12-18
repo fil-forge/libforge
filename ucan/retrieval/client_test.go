@@ -12,6 +12,7 @@ import (
 	"github.com/fil-forge/ucantone/execution"
 	"github.com/fil-forge/ucantone/ipld/datamodel"
 	"github.com/fil-forge/ucantone/testutil"
+	"github.com/fil-forge/ucantone/transport"
 	"github.com/fil-forge/ucantone/ucan"
 	"github.com/fil-forge/ucantone/ucan/container"
 	"github.com/fil-forge/ucantone/ucan/invocation"
@@ -266,9 +267,65 @@ func TestClientNamesTheStatusOfAResponseWithNoContainer(t *testing.T) {
 
 	_, err = client.Execute(execution.NewRequest(context.Background(), inv))
 
-	var missing *retrieval.MissingContainerError
-	require.ErrorAs(t, err, &missing)
-	require.Equal(t, retrieval.MissingContainerError{StatusCode: http.StatusBadGateway, ContentType: "text/html"}, *missing)
+	var statusErr *transport.HTTPStatusError
+	require.ErrorAs(t, err, &statusErr)
+	require.Equal(t, &transport.HTTPStatusError{StatusCode: http.StatusBadGateway, ContentType: "text/html"}, statusErr)
+}
+
+func TestOutboundDecodeNamesTheStatusOfANon2xxResponseWithNoContainer(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		header string
+	}{
+		{"no container header", http.StatusBadGateway, ""},
+		{"a container header that does not decode", http.StatusNotFound, "not a container"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := &http.Response{StatusCode: tc.status, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(nil))}
+			res.Header.Set("Content-Type", "text/html")
+			if tc.header != "" {
+				res.Header.Set(retrieval.HTTPHeaderName, tc.header)
+			}
+
+			_, err := retrieval.DefaultHTTPHeaderOutboundCodec.Decode(res)
+
+			var statusErr *transport.HTTPStatusError
+			require.ErrorAs(t, err, &statusErr)
+			require.Equal(t, &transport.HTTPStatusError{StatusCode: tc.status, ContentType: "text/html"}, statusErr)
+		})
+	}
+}
+
+func TestOutboundDecodeNamesTheMissingHeaderOfANon2xxResponse(t *testing.T) {
+	res := &http.Response{StatusCode: http.StatusBadGateway, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(nil))}
+	res.Header.Set("Content-Type", "text/html")
+
+	_, err := retrieval.DefaultHTTPHeaderOutboundCodec.Decode(res)
+
+	require.EqualError(t, err, `missing required "X-UCAN-Container" header: unexpected HTTP status 502 Bad Gateway (content type "text/html")`)
+}
+
+func TestOutboundDecodeRejectsA2xxResponseWithNoContainer(t *testing.T) {
+	res := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(nil))}
+	res.Header.Set("Content-Type", "text/html")
+
+	_, err := retrieval.DefaultHTTPHeaderOutboundCodec.Decode(res)
+
+	require.EqualError(t, err, `missing required "X-UCAN-Container" header in HTTP 200 response (content type "text/html")`)
+}
+
+func TestOutboundDecodeReturnsTheContainerOfANon2xxResponse(t *testing.T) {
+	ctBytes, err := container.Encode(container.Base64Gzip, container.New())
+	require.NoError(t, err)
+	res := &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(nil))}
+	res.Header.Set(retrieval.HTTPHeaderName, string(ctBytes))
+
+	ct, err := retrieval.DefaultHTTPHeaderOutboundCodec.Decode(res)
+	require.NoError(t, err)
+
+	require.Equal(t, http.StatusNotFound, ct.(*retrieval.HTTPHeaderResponseContainer).StatusCode)
 }
 
 // closeRecorder is a response body that records whether it was closed.
