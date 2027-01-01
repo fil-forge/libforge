@@ -9,8 +9,8 @@ github.com/fil-forge/ucantone v0.0.0-20261123131543-0ef2b25abb66 h1:bjARwsoQ+D3x
 github.com/fil-forge/ucantone v0.0.0-20261123131543-0ef2b25abb66/go.mod h1:PJe9Lcv+QWawlM29ItA9y5JzFIs37gZ3jODxYKXbQkM=
 github.com/filecoin-project/go-data-segment v0.0.1 h1:1wmDxOG4ubWQm3ZC1XI5nCon5qgSq7Ra3Rb6Dbu10Gs=
 github.com/filecoin-project/go-data-segment v0.0.1/go.mod h1:H0/NKbsRxmRFBcLibmABv+yFNHdmtl5AyplYLnb0Zv4=
-github.com/filecoin-project/go-fil-commcid v0.3.1 h1:4EfxpHSlvtkOqa9weG2Yt5kxFmPib2xU7Uc9Lbqk7fs=
-github.com/filecoin-project/go-fil-commcid v0.3.1/go.mod h1:z7Ssf8d7kspF9QRAVHDbZ+43JK4mkhbGH5lyph1TnKY=
+github.com/filecoin-project/go-fil-commcid v0.4.1 h1:t0M4q2Seo0mMNm1plQyhIqoNMQO3oU2FvulLiCCn8ow=
+github.com/filecoin-project/go-fil-commcid v0.4.1/go.mod h1:KNCLnDLiKbEOwAIVko9WBwixkCOyZtjheEkSqHY7Wd0=
 github.com/filecoin-project/go-fil-commp-hashhash v0.5.0 h1:af+t/IJEq5iUhkk3xY9duVar9QkBQU0mqMqpdeF1OJk=
 github.com/filecoin-project/go-fil-commp-hashhash v0.5.0/go.mod h1:PH/zp1sbBNSA7vIsrVFB5oxPBoZWGPpd5/emulOAX5s=
 github.com/go-logr/logr v1.2.2/go.mod h1:jdQByPbusPIv2/zmleS9BjJVeZ6kBagPoEUsqbVz/1A=
